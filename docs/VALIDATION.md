@@ -1,5 +1,37 @@
 # Executed local validation
 
+## Local web UI and pilot preparation — November 25, 2026
+
+The current implementation includes the local web UI, participant-session isolation, asynchronous
+real-agent requests, explicit approvals, recipe and shopping views, plan export, and fresh reset.
+The earlier disconnected-tool notes below describe historical implementations, not this version.
+
+| Executed check | Result |
+| --- | --- |
+| `.venv/Scripts/python -m pytest -q` | **170 passed**, including 10 real local HTTP tests with test-only model fixtures |
+| `.venv/Scripts/python -m ruff check .` | Passed |
+| `.venv/Scripts/python -m ruff format --check .` | Passed |
+| `.venv/Scripts/python -m mypy` | No issues in 11 application source files |
+| `node --check web/app.js` | Passed |
+| `.venv/Scripts/python demo.py --paced --output outputs/rehearsals` | Live Sol 6.1 + TheMealDB; final workflow complete at 256.00 s; paced slot 300.00 s; all meals approved; only requested dinner changed |
+| `.venv/Scripts/python scripts/check_live_ui.py` | Live local UI API workflow passed in 81.52 s, with both days, isolated edit, export, and reset |
+| `.venv/Scripts/python scripts/check_live_ui.py --quick` | Four-interaction manual scenario passed in 52.47 s |
+
+The HTTP tests cover independent cookie sessions, reset during a pending reply, duplicate and
+parallel requests, stale approval payloads, missing numerical values, provider failure and recovery,
+input bounds, project-file isolation, origin restrictions, and export from current state.
+
+Live fictional-demo timing records are under ignored `outputs/`. Participant conversation is not
+automatically written to disk. The real two-user pilot has **not** been conducted; the guide and
+observation sheet are prepared for it. Prices, nutrition, serving assumptions, missing preparation
+times, and partial shopping quantities remain limitations, explicitly shown in the product.
+
+Browser automation was unavailable: browser discovery returned no connected browsers. JavaScript
+syntax, served HTML/CSS/JS, and the complete real HTTP workflow were checked; visual layout and
+browser-click verification could not be completed automatically.
+
+## Historical implementation validation
+
 Environment: Windows PowerShell, Python 3.9.6, pytest 8.4.2, installed Codex CLI 0.169.0.
 Commands below were actually executed from the repository after the implementation and regression
 fixes. The repository initially contained no application or test suite.

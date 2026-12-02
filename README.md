@@ -3,9 +3,42 @@
 Final project for **Workshop in Developing Human–AI Collaborative Systems** (BIU 89-6566).
 **Team:** Gabriele Guetta, Guy Gedalia.
 
-A Python terminal conversation that plans the user's requested days, meals and servings.
+A local browser and Python terminal planner for the user's requested days, meals and servings.
 English only. Every run starts with fresh preferences, conversation,
 approvals and menu. Earlier planning sessions are never restored.
+
+## Local web interface and pilot demo
+
+Run `scripts/start_planner.ps1` from PowerShell, or:
+
+```powershell
+.venv\Scripts\python web_app.py --provider codex --model gpt-6.1-sol --open
+```
+
+Open **http://127.0.0.1:8765**. The local interface has a real chat, requirement confirmation,
+meal approvals, recipe sources, per-person calories, household cost estimates, a consolidated
+shopping list, plan download, and a six-step Demo guide with a five-minute timer. It uses the
+same Python agent and evidence checks as the terminal version. Buttons send actual user messages;
+they do not bypass the approval rules. No extra UI dependencies are required.
+
+The server binds only to this computer. It reuses the configured provider's sign-in; model
+inference and recipe searches still require Internet access. Each browser session is isolated
+and kept in server memory. **New session** discards that session for the next participant.
+No participant transcript is automatically saved. Plan download is an explicit local export.
+Approval and data verification remain separate, and unavailable values are never presented as zero.
+
+Use [the two-user pilot guide](docs/PILOT_STUDY.md), the blank
+[observation sheet](docs/pilot_observations.csv), and [five-minute demo script](docs/DEMO_SCRIPT.md).
+For a shorter pre-presentation check, use the [four-interaction manual script](docs/MANUAL_SMOKE_TEST.md),
+rehearsed with the real agent in about 52 seconds.
+The pilot results must be filled in by actual participants; software checks are not a user study.
+
+```powershell
+.venv\Scripts\python demo.py --paced
+```
+
+This runs the prepared interaction with live model and recipe calls, checks final approval and
+the isolated replacement, and records actual timing under ignored `outputs/rehearsals/`.
 
 ## Install and run
 
@@ -161,7 +194,8 @@ real end-to-end persona evaluation. Exact executed commands and counts are recor
 Guy implements the CLI, model access, collaboration, state, rules, outputs and internal tests.
 Gabriele implements **and connects** real recipe/nutrition/price tools and owns real end-to-end
 tests, including the vegetarian on a tight budget, nut-allergy user and high-protein runner.
-No database, saved preference profile, web UI or multi-agent system is used.
+No database, saved preference profile, or multi-agent system is used. The optional local web UI
+shares the same in-memory planning engine as the terminal interface.
 
 ## Course evaluation plan
 

@@ -1,0 +1,3 @@
+participant,task,start_time,end_time,duration_seconds,task_completed,summary_accurate,unaffected_meals_preserved,understood_missing_data,found_shopping_list,interventions,errors,ease_1_to_7,control_1_to_7,limitations_understanding_1_to_7,anonymous_observations
+P01,one-day plan and one correction,,,,,,,,,,,,,,
+P02,vegetarian plan and uncertainty,,,,,,,,,,,,,,

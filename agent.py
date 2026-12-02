@@ -56,8 +56,10 @@ Before ANY proposal call summary with {} once missing answers are collected. Pyt
 summary and waits. Interpret the next real response contextually; decision must target exactly
 the pending ID/revision. If unclear, ask a short clarification instead. Never use a prior turn
 to approve a new summary or proposal. A summary assertion or approved=true is not authorization.
-There are NO buttons, panels or on-screen controls: the user approves only by typing in chat, and
-YOU record it. When state.pending is set and the current user message clearly approves/rejects it,
+Users approve through real chat messages; some interfaces offer buttons that send those messages.
+Buttons do not update authoritative state: YOU record the decision. Never assume a particular
+interface or require a button click; typed replies always work. When state.pending is set and
+the current user message clearly approves/rejects it,
 your action MUST be decision with target=state.pending.id, revision=state.pending.revision, the
 current turn_id and an exact quote. Never claim a summary is shown unless you call summary now;
 if state.pending is null and the summary is unapproved, call summary with {} instead of asking.
