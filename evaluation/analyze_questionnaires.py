@@ -213,7 +213,6 @@ def write_demo_csvs(folder: Path, n: int = 8, seed: int = 0) -> tuple[Path, Path
     pid = [f"P{i:02d}" for i in range(1, n + 1)]
     priorities = ["Taste", "Cost", "Cooking time", "Nutrition", "Variety"]
     pre = pd.DataFrame({"Timestamp": "2026-12-03", "ID. Participant ID": pid,
-                        "C1. Consent": "I agree",
                         "P1. What is your age range?": rng.choice(["18–24", "25–34"], n),
                         "P2. On how many days": rng.integers(0, 8, n),
                         "P3. How do you usually decide": "On the day",

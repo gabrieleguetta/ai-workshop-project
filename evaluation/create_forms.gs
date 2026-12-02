@@ -2,7 +2,7 @@
  * Creates the three Google Forms for the Nutrition Planner user study.
  *
  * How to run: go to https://script.google.com > New project, paste this file,
- * press CTRL+S and press Run. Approve the permission prompt (it only
+ * select createAllForms and press Run. Approve the permission prompt (it only
  * creates forms in your Drive). The links are printed in the Execution log.
  *
  * Every question title starts with an item code ("U1. ...").
@@ -38,11 +38,6 @@ function createPreForm_() {
   const f = FormApp.create('Nutrition Planner study: pre-session questionnaire');
   f.setDescription('About 5 minutes. There are no right or wrong answers.');
   idItem_(f);
-  f.addCheckboxItem()
-    .setTitle('C1. Consent')
-    .setHelpText('I have read the consent form. I agree to take part and to have my answers and chat logs used, without my name, for this course study.')
-    .setChoiceValues(['I agree'])
-    .setRequired(true);
   f.addMultipleChoiceItem()
     .setTitle('P1. What is your age range?')
     .setChoiceValues(['18–24', '25–34', '35–44', '45+'])
