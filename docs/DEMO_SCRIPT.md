@@ -39,6 +39,13 @@ live interaction. Rehearsal measurements belong in the validation record, not in
 
 ## Observed rehearsal
 
+On December 2, 2026, the full paced rehearsal passed again after fixing Windows Unicode console
+output. The final change completed at **252.52 seconds** (4:13), and the paced slot ended at
+**300.12 seconds** (5:00). All four meals were approved and exactly the requested meal changed.
+A freshly cloned/installed copy also passed the recorded HTTP scenario in **79.73 seconds**,
+including final whole-menu acceptance, JSONL audit/download, plan export and reset. These are
+live model/API checks; Chrome computer-use validation remains pending as described in VALIDATION.md.
+
 The corrected six-message script was rehearsed live on November 25, 2026 with GPT-6.1-Sol and
 TheMealDB. With presentation pacing enabled, the last change completed at **256.00 seconds**
 (4:16); the full presentation slot ended at **300.00 seconds** (5:00). All four meals were

@@ -13,6 +13,8 @@
 | `scripts/check_live_ui.py --url http://127.0.0.1:8881 --recording` | Passed in **79.42 seconds**: four approved meals, isolated replacement, shopping view, explicit acceptance, JSONL download/audit, export and reset |
 | Same recorded HTTP scenario on committed build `2530cd5` | Passed again in **77.33 seconds**; audited 94 JSONL events with explicit acceptance and a complete recording |
 | Fresh clone of `2530cd5`, `scripts/setup_planner.ps1`, live preflight with `--expected-commit` | Passed with a new virtual environment: Python 3.9.6, pydantic 2.13.5, httpx 0.28.1, python-dotenv 1.2.1; real local Codex login and food services verified |
+| Fresh installation updated to `dc10e11`: exact-commit live preflight and recorded HTTP scenario | Both passed; full four-meal workflow took **79.73 seconds**, including recording, export and reset |
+| `demo.py --paced` after the Windows output fix, starting with `PYTHONIOENCODING=cp1255` | Passed: workflow finished at **252.52 seconds**; paced slot ended at **300.12 seconds**; four meals approved and only the requested meal changed |
 
 New tests cover logging order, concurrent durable writes, secret masking, unavailable storage,
 invalid JSON event data, actual accepted approval/menu evidence, rejected actions, provider errors,
@@ -23,6 +25,7 @@ Static preflight never claims live authentication; the wrong source commit fails
 A redirected PowerShell demo run exposed a legacy cp1255 console encoding failure when printing
 Unicode meal output. The demo entry point now explicitly uses UTF-8 for stdout/stderr, as the
 main CLI already did. This failure was a console/output issue, not a successful rehearsal.
+The subsequent full paced rehearsal above verifies the fix with the same legacy encoding.
 
 These live checks used development source on the accessible Windows laptop. P00 and preflight
 records are validation data under ignored `outputs/`; no participant study has been conducted.
@@ -34,6 +37,9 @@ diagnostics confirmed that the Chrome extension was enabled and the native host 
 correctly. The active automation session still referenced the removed old plugin version; loading
 the new runtime failed with `Browser use requires a trusted Node REPL browser service`. No Chrome
 click, screenshot, keyboard, responsive-layout or download check is claimed by the API results.
+A supported kernel refresh then failed to launch the packaged Windows sandbox helper
+(`codex-windows-sandbox-setup.exe`, program not found). Restarting the app is the next recovery
+step to try; the extension installation no longer appears to be the blocker.
 
 ## Local web UI and pilot preparation — November 25, 2026
 
