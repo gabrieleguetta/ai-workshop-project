@@ -138,7 +138,8 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     wide = p.pivot(index="id", columns="system", values=["umux", "tlx"])
     wide.columns = [f"{m}_{s}" for m, s in wide.columns]
     wide = wide.reindex(columns=["umux_A", "umux_B", "tlx_A", "tlx_B"])  # a system may be missing
-    first = p[p["task"] == "1"].set_index("id")["system"]
+    task_conflicts = p.loc[p.duplicated(["id", "task"], keep=False), "id"].unique()
+    first = p.loc[(p["task"] == "1") & ~p["id"].isin(task_conflicts)].set_index("id")["system"]
     wide["order"] = first.map({"A": "A→B", "B": "B→A"})
 
     # Pairwise: −3 (B much more) … +3 (A much more); positive always favours A.
@@ -151,6 +152,11 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
 
     # Data checks: IDs must match across the three forms and each needs both systems.
     problems = check_ids(set(ids(pre)), set(p["id"]), set(pw.index), wide)
+    if len(task_conflicts):
+        problems.append(
+            "both systems have the same task number (excluded from order summaries): "
+            + ", ".join(sorted(task_conflicts))
+        )
     if problems:
         md.append("## Data checks: fix these IDs before reporting\n\n" + "".join(f"- {x}\n" for x in problems) + "\n")
         print("WARNING:\n  " + "\n  ".join(problems), file=sys.stderr)
@@ -181,17 +187,24 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
 
     # UMUX and TLX: A vs. B.
     md.append("\n## Usability (UMUX, 0–100, higher is better) and workload (raw NASA-TLX, 0–100, lower is better)\n")
-    summary = pd.DataFrame({
-        "mean A": [wide["umux_A"].mean(), wide["tlx_A"].mean()],
-        "mean B": [wide["umux_B"].mean(), wide["tlx_B"].mean()],
-        "mean A−B": [(wide["umux_A"] - wide["umux_B"]).mean(), (wide["tlx_A"] - wide["tlx_B"]).mean()],
-        "n pairs": [(wide["umux_A"] - wide["umux_B"]).notna().sum(), (wide["tlx_A"] - wide["tlx_B"]).notna().sum()],
-    }, index=["UMUX", "NASA-TLX"])
+    paired_rows = {}
+    paired_scores = []
+    for metric, label in [("umux", "UMUX"), ("tlx", "NASA-TLX")]:
+        a, b = f"{metric}_A", f"{metric}_B"
+        scores = wide[[a, b]].dropna()
+        paired_scores.append(scores)
+        paired_rows[label] = {
+            "mean A": scores[a].mean(),
+            "mean B": scores[b].mean(),
+            "mean A−B": (scores[a] - scores[b]).mean(),
+            "n pairs": len(scores),
+        }
+    summary = pd.DataFrame.from_dict(paired_rows, orient="index")
     md.append(table(summary))
     md.append(f"- UMUX A−B: {paired_test(wide['umux_A'] - wide['umux_B'])}\n")
     md.append(f"- NASA-TLX A−B: {paired_test(wide['tlx_A'] - wide['tlx_B'])}\n\n")
-    md.append("**By order (check for order effects)**\n\n" + table(
-        wide.groupby("order")[["umux_A", "umux_B", "tlx_A", "tlx_B"]].mean()))
+    by_order = pd.concat(paired_scores, axis=1).groupby(wide["order"]).mean()
+    md.append("**By order (check for order effects)**\n\n" + table(by_order))
 
     # Pairwise items.
     md.append("\n## Pairwise preference (−3 = strongly B, +3 = strongly A; O4 reversed)\n")
@@ -304,6 +317,17 @@ def self_check() -> None:
         assert len(pd.read_csv(folder / "bad" / "priorities.csv")) == 8
         report = (folder / "bad" / "results.md").read_text(encoding="utf-8")
         assert "P99" in report and "7 complete A/B pairs" in report
+        umux_row = next(line.split()[1:] for line in report.splitlines() if line.startswith("UMUX "))
+        matched = people[people["id"] != "P01"]
+        expected = [matched["umux_A"].mean(), matched["umux_B"].mean(),
+                    (matched["umux_A"] - matched["umux_B"]).mean(), len(matched)]
+        assert np.allclose([float(value) for value in umux_row], expected, atol=0.0051)
+        # Conflicting task numbers leave order unknown while retaining valid score pairs.
+        post_df.loc[post_df["ID. Participant ID"].eq("P02"), "K. Which task"] = "Task 1"
+        post_df.to_csv(post_csv, index=False)
+        analyze(pre_csv, post_csv, pair_csv, out=folder / "bad")
+        report = (folder / "bad" / "results.md").read_text(encoding="utf-8")
+        assert "excluded from order summaries): P02" in report and "7 complete A/B pairs" in report
         post_df[post_df["S. Which system"] == "A"].to_csv(post_csv, index=False)
         analyze(pre_csv, post_csv, pair_csv, out=folder / "bad")  # must not crash
     print("\nSelf-check passed.")
