@@ -12,10 +12,11 @@
 <body>
   <a class="skip-link" href="#composer">Skip to conversation</a>
   <header class="app-header">
-    <a class="brand" href="/" aria-label="Table home"><span class="brand-symbol" aria-hidden="true">t</span>table<span class="brand-period">.</span></a>
+    <a id="brand" class="brand" href="/" aria-label="Table home"><span id="brand-symbol" class="brand-symbol" aria-hidden="true">t</span><span id="brand-word">table</span><span id="brand-period" class="brand-period">.</span></a>
     <div class="header-description">A plan that works for you.</div>
     <div class="header-actions">
       <button id="demo-toggle" class="button quiet" aria-expanded="false" aria-controls="demo-guide">Demo guide</button>
+      <button id="pilot-toggle" class="button outline">Start pilot</button>
       <button id="new-session" class="button outline">New session</button>
       <button id="export" class="button primary" disabled>Download plan</button>
     </div>
@@ -39,16 +40,17 @@
         <label class="sr-only" for="composer">Message the planner</label>
         <div class="composer-box"><textarea id="composer" placeholder="Tell me what you have in mind…" rows="3" maxlength="4000"></textarea><button id="send" class="send-button" type="submit" disabled aria-label="Send message">Send</button></div>
         <div class="composer-caption"><span>Enter to send · Shift + Enter for a new line</span><span id="character-count">0 / 4000</span></div>
-        <p class="privacy-note">A local session. Messages go to your selected model provider. <button id="privacy-toggle" type="button" class="text-button">How it works</button></p>
+        <p class="privacy-note">Messages go to your model provider. Pilot mode records only after consent. <button id="privacy-toggle" type="button" class="text-button">How it works</button></p>
       </form>
     </aside>
 
     <main id="workspace" class="workspace">
-      <div class="workspace-intro"><div><p class="eyebrow">YOUR MEAL-PLANNING WORKSPACE</p><h2>Your table. Your way.</h2><p>Real recipes, clear estimates, and room to change your mind.</p></div><div class="model-label"><span class="connection-dot" id="connection-dot"></span><span id="model-label">Connecting to your planner</span></div></div>
+      <div class="workspace-intro"><div><p class="eyebrow">YOUR MEAL-PLANNING WORKSPACE</p><h2 id="workspace-title">Your table. Your way.</h2><p>Real recipes, clear estimates, and room to change your mind.</p></div><div class="model-label"><span class="connection-dot" id="connection-dot"></span><span id="model-label">Connecting to your planner</span></div></div>
       <ol class="progress" aria-label="Planning progress"><li id="progress-collect" class="current"><span>1</span>Your preferences</li><li id="progress-plan"><span>2</span>Review the menu</li><li id="progress-complete"><span>3</span>Make it yours</li></ol>
 
       <section id="demo-guide" class="demo-guide" aria-label="Five-minute demo guide" hidden><div class="section-heading"><div><p class="eyebrow">LIVE PRESENTATION</p><h3>The five-minute demo</h3></div><div class="demo-timer"><span id="demo-clock">5:00</span><button id="demo-start" class="button outline">Start timer</button></div></div><p>Load one prepared message at a time, then send it yourself. Confirm each result before continuing.</p><div id="demo-steps"></div></section>
 
+      <section id="pilot-panel" class="pilot-panel" aria-live="polite" hidden></section>
       <section id="preferences" class="preferences" hidden><details id="preferences-details"><summary><span>Your preferences</span><span id="preference-status" class="subtle-label">Ready to review</span></summary><div id="preferences-content"></div></details></section>
       <section id="checkpoint" class="checkpoint" aria-live="polite" hidden></section>
 
@@ -64,7 +66,8 @@
     </main>
   </div>
 
-  <dialog id="privacy-dialog"><div class="dialog-heading"><h2>How your session works</h2><button id="privacy-close" class="button quiet">Close</button></div><p>The planner runs on this computer. Your messages are sent to the selected model provider, and recipe searches go to TheMealDB.</p><p>Conversation and meal state stay in the server’s memory. New session clears them for the next participant. Closing or restarting the server clears all sessions; reloading the page keeps your current session while the server is running.</p><p>Nothing is automatically saved as a transcript. Download plan creates a text file only when you choose it.</p><p>Recipe servings are assumed to be four before scaling. Nutrition, quantities, and costs may be estimates. Preparation times are unavailable when the recipe source supplies none. Approving a meal does not verify missing information or packaged-food allergy safety.</p></dialog>
+  <dialog id="privacy-dialog"><div class="dialog-heading"><h2>How your session works</h2><button id="privacy-close" class="button quiet">Close</button></div><p>The planner runs on this computer. Your messages are sent to the selected model provider, and recipe searches go to TheMealDB.</p><p>Conversation and meal state stay in the server’s memory. New session clears them for the next participant. Closing or restarting the server clears all sessions; reloading the page keeps your current session while the server is running.</p><p>Normal sessions are not recorded. Pilot mode requires explicit consent confirmation and saves timestamped messages, tool calls, menu versions, and approvals locally. New session clears the working plan but keeps its pilot recording. Recordings never restore preferences. Download plan exports only the plan.</p><p>Recipe servings are assumed to be four before scaling. Nutrition, quantities, and costs may be estimates. Preparation times are unavailable when the recipe source supplies none. Approving a meal does not verify missing information or packaged-food allergy safety.</p></dialog>
   <dialog id="reset-dialog"><div class="dialog-heading"><h2>Start a fresh session?</h2></div><p>This clears the current conversation and plan from this session. Download your plan first if you want to keep it.</p><button id="reset-cancel" class="button outline">Keep this session</button> <button id="reset-confirm" class="button primary">Start new session</button></dialog>
+  <dialog id="pilot-dialog"><form id="pilot-form"><div class="dialog-heading"><h2>Start a recorded pilot task</h2><button id="pilot-cancel" class="button quiet" type="button">Cancel</button></div><p>This starts a fresh System A task and saves timestamped messages, tool calls, menu versions, and approvals locally. The current plan will be cleared. Use an anonymous code, never a name.</p><label class="pilot-label" for="pilot-participant">Participant code</label><input id="pilot-participant" name="participant" value="P01" pattern="P[0-9]{2,4}" maxlength="5" required autocomplete="off"><label class="pilot-label" for="pilot-order">Participant’s task order</label><select id="pilot-order"><option value="A-B">A then B</option><option value="B-A">B then A</option></select><label class="pilot-consent"><input id="pilot-consent" type="checkbox" required> I confirm signed consent for participation and recording has been obtained.</label><p id="pilot-error" class="pilot-form-error" role="alert" hidden></p><button id="pilot-start" class="button primary" type="submit">Start recorded task</button></form></dialog>
 </body>
 </html>

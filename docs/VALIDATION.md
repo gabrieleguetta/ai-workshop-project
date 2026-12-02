@@ -1,5 +1,34 @@
 # Executed local validation
 
+## Pilot recording and laptop preparation — December 2, 2026
+
+| Executed check | Result |
+| --- | --- |
+| `.venv/Scripts/python -m pytest -q` | **198 passed** |
+| `.venv/Scripts/python -m ruff check .` | Passed |
+| `.venv/Scripts/python -m ruff format --check .` | 35 files already formatted |
+| `.venv/Scripts/python -m mypy` | No issues in 13 application source files |
+| `node --check web/app.js` | Passed |
+| `preflight.py --live --provider codex --model gpt-6.1-sol --laptop-id L01` | Passed: real authenticated model response, live recipe/estimates and flushed/readable recording |
+| `scripts/check_live_ui.py --url http://127.0.0.1:8881 --recording` | Passed in **79.42 seconds**: four approved meals, isolated replacement, shopping view, explicit acceptance, JSONL download/audit, export and reset |
+
+New tests cover logging order, concurrent durable writes, secret masking, unavailable storage,
+invalid JSON event data, actual accepted approval/menu evidence, rejected actions, provider errors,
+CLI recording, consent and anonymous codes, duplicate-message protection, reset during a pending
+reply, current-session-only log access, four-meal task completion, and recording-summary audits.
+Static preflight never claims live authentication; the wrong source commit fails the release check.
+
+These live checks used development source on the accessible Windows laptop. P00 and preflight
+records are validation data under ignored `outputs/`; no participant study has been conducted.
+The second physical laptop has not been tested. Both devices still need the agreed reviewed
+commit, local authentication, day-of-study preflight and an actual browser walkthrough.
+
+**Chrome computer-use validation is pending.** After the user reinstalled the plugin, its official
+diagnostics confirmed that the Chrome extension was enabled and the native host was registered
+correctly. The active automation session still referenced the removed old plugin version; loading
+the new runtime failed with `Browser use requires a trusted Node REPL browser service`. No Chrome
+click, screenshot, keyboard, responsive-layout or download check is claimed by the API results.
+
 ## Local web UI and pilot preparation — November 25, 2026
 
 The current implementation includes the local web UI, participant-session isolation, asynchronous

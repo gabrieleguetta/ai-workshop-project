@@ -23,15 +23,31 @@ they do not bypass the approval rules. No extra UI dependencies are required.
 
 The server binds only to this computer. It reuses the configured provider's sign-in; model
 inference and recipe searches still require Internet access. Each browser session is isolated
-and kept in server memory. **New session** discards that session for the next participant.
-No participant transcript is automatically saved. Plan download is an explicit local export.
-Approval and data verification remain separate, and unavailable values are never presented as zero.
+and kept in server memory. **New session** clears that working conversation and plan.
+Normal sessions are not recorded. **Start pilot** starts a fresh task after signed consent is
+confirmed and saves timestamped JSONL messages, logical tool calls, approvals, menu versions,
+and timings under ignored `outputs/sessions/`. Recordings survive reset and never restore state.
+Pilot tasks use anonymous participant/laptop codes and the neutral System A label. Finishing
+requires four approved meals, viewing the current shopping list, and explicit whole-menu acceptance.
+Approval and data verification remain separate; unavailable values are never presented as zero.
 
 Use [the two-user pilot guide](docs/PILOT_STUDY.md), the blank
 [observation sheet](docs/pilot_observations.csv), and [five-minute demo script](docs/DEMO_SCRIPT.md).
 For a shorter pre-presentation check, use the [four-interaction manual script](docs/MANUAL_SMOKE_TEST.md),
 rehearsed with the real agent in about 52 seconds.
 The pilot results must be filled in by actual participants; software checks are not a user study.
+The evaluation deck specifies two days of lunch and dinner, a 15-minute cap per task, and
+counterbalanced A/B order. See [session logging](docs/SESSION_LOGGING.md) and
+[laptop setup](docs/LAPTOP_SETUP.md) for the recording schema and fixed-version installation.
+
+```powershell
+.\scripts\setup_planner.ps1
+.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --laptop-id L01 --expected-commit <reviewed-sha>
+.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol -LaptopId L01
+```
+
+Each physical laptop needs its own provider sign-in and passing checks. P00 recordings are
+validation data. Browser validation and live-service preflight are separate checks.
 
 ```powershell
 .venv\Scripts\python demo.py --paced
@@ -180,6 +196,9 @@ real end-to-end persona evaluation. Exact executed commands and counts are recor
 | File | Responsibility |
 | --- | --- |
 | `main.py` | CLI, configuration, fresh run, clean exit |
+| `web_app.py`, `web/` | Local HTTP UI, isolated sessions, pilot consent and task completion |
+| `session_logging.py` | Opt-in timestamped JSONL, secret masking, durable writes |
+| `preflight.py` | Source, dependencies, recording and real provider/food checks per laptop |
 | `agent.py` | Runtime instructions and bounded single-agent loop |
 | `providers.py` | OpenRouter and isolated Codex structured-response adapters |
 | `models.py` | Validated in-memory state and evidence contracts |

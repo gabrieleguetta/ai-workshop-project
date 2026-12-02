@@ -1,3 +1,5 @@
-participant,task,start_time,end_time,duration_seconds,task_completed,summary_accurate,unaffected_meals_preserved,understood_missing_data,found_shopping_list,interventions,errors,ease_1_to_7,control_1_to_7,limitations_understanding_1_to_7,anonymous_observations
-P01,one-day plan and one correction,,,,,,,,,,,,,,
-P02,vegetarian plan and uncertainty,,,,,,,,,,,,,,
+participant,condition,order,task,task_start_utc,task_end_utc,elapsed_seconds,explicit_menu_acceptance,current_shopping_list_shown,success_within_15min,recording_file,interventions,errors,constraint_violations,correction_uptake_or_NA,priority_alignment,post_task_form_reference,anonymous_observations
+P01,A,1,Monday-Tuesday lunch and dinner,,,,,,,,,,,,,,
+P01,B,2,Wednesday-Thursday lunch and dinner,,,,,,,,,,,,,,
+P02,B,1,Wednesday-Thursday lunch and dinner,,,,,,,,,,,,,,
+P02,A,2,Monday-Tuesday lunch and dinner,,,,,,,,,,,,,,

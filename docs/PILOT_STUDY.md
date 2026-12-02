@@ -1,71 +1,89 @@
-# Two-user pilot: facilitator guide
+# Two-user pilot: current facilitator guide
 
-This is a usability pilot of the real nutrition planner, not a nutritional or medical evaluation.
-Recruit two adults who have not implemented the system. Use fictional meal preferences; no real
-medical details, names, email addresses, or account credentials are needed. Use P01 and P02 on the
-observation sheet. The pilot has not been conducted just because the software passes its tests.
+This guide follows the evaluation-plan presentation added to the repository on November 26,
+2026. It supersedes the earlier one-day task examples. The pilot tests the protocol and the
+system; running software checks is not equivalent to conducting the participant study.
 
-## Before each participant
+## Design and session schedule
 
-1. Run `scripts/start_planner.ps1` and check that the model is available.
-2. Select **New session**. Confirm that the conversation, meals, and requirements are empty.
-3. Explain that messages are sent to the configured model provider and recipe searches go to
-   TheMealDB. Session content stays in the local process until reset or shutdown. No transcript
-   is automatically written to disk. Downloads are optional and contain the current session.
-4. Obtain verbal agreement to participate and to take anonymous observation notes. Participation
-   is voluntary; they may stop at any time. Do not record audio or video without separate consent.
-5. Ask the participant to think aloud. Read the task, then avoid coaching unless they get stuck.
+Each participant plans **two days of lunch and dinner (four meals)** twice, using their own
+household and preferences. System A is this planner. System B is the plain-chat baseline,
+without the planner's tools or approval workflow. Keep the household and task size the same;
+use Monday–Tuesday for A and Wednesday–Thursday for B.
 
-Allow about 12–15 minutes for the task and 3–5 minutes for discussion. The two participants should
-work independently. Use separate sessions sequentially on the same laptop; do not share a plan.
+- P01: A then B.
+- P02: B then A.
+- Name the systems only A and B in participant instructions.
+- Allow at most 15 minutes per task, about 50 minutes for the complete participant session.
+- Use the pre-session, post-task, and pairwise forms in the evaluation deck. The post-task form
+  follows **each** task. Finish with the comparison questions and a short debrief.
+- The four-interaction manual smoke test and five-minute classroom demo are separate developer
+  checks, not the participant task.
 
-## Participant tasks
+The facilitator should use the same neutral introduction for both systems, and explain that
+the participant must explicitly accept the whole final menu. Do not coach meal choices.
+Record interventions and genuine clarifications.
 
-**P01: a small plan with a correction**
+## Consent and preparation
 
-Plan lunch and dinner for two adults on one day. Use fictional preferences: Mediterranean food,
-no allergies or dietary restrictions, no calorie target, a household budget of 100 ILS for those
-two meals, and no time target. Review the requirement summary, make an initial plan, then replace
-one dinner while preserving lunch. Find the final recipes and shopping list.
+Obtain the signed participation and recording consent before collecting data. Use P01/P02
+rather than names in application records. Explain what the system sends to its model provider,
+that recipe searches use TheMealDB, and that pilot mode saves timestamped messages, tool calls,
+menu versions, approvals, and timing locally. Ask participants to avoid unnecessary identifying
+or medical details in free text. Agree storage access and retention with the lecturer; do not
+commit recordings, completed questionnaires, or observation notes to Git.
 
-**P02: restrictions and uncertainty**
+Use the laptop checklist in LAPTOP_SETUP.md. Both tasks must use the tested code and the agreed
+model; document any unresolved baseline-model choice before data collection. Preflight results
+are evidence of the checks they ran, not a claim that another laptop or the browser UI was tested.
 
-Plan two dinners for two adults. Use fictional vegetarian preferences (eggs and dairy allowed),
-no allergies, no calorie target, a budget of 60 ILS per dinner for both diners, and a preferred
-30-minute active preparation limit. Approve the first day, choose how to continue, and review the
-rest. Identify which requirements are verified and which cannot be verified. Ask for a change if
-an unsuitable recipe is proposed, then find the final ingredients and shopping list.
+## System A: recorded planner task
 
-Do not count acceptance of an unverified time limit as proof that the limit is satisfied. Current
-recipe data has no reliable cooking times. Costs and nutrition are estimates, and recipe servings
-are assumed to be four before scaling. Missing values must remain clearly unavailable.
+1. Start the local UI and select **Start pilot**.
+2. Enter P01 or P02, select the participant's order, and confirm signed consent. This starts a
+   fresh task. The visible recording notice must show the correct participant and laptop.
+3. Ask the participant to plan the four meals. Let them express constraints in their own words.
+4. They review the requirement summary, approve or correct it, then review the first day.
+5. They choose how to continue and approve the remaining meals. They may request corrections;
+   do not force a correction merely to produce a nonzero correction-uptake score.
+6. They inspect recipes and open the **current** shopping list. After a recipe change, reopen
+   the list so the recorded view corresponds to the updated menu.
+7. **Accept whole menu & finish task** is their explicit final acceptance. It is available only
+   after all four meals are approved and the current shopping list has been opened. Finishing
+   ends the recording and prevents further changes in that task.
+8. Download the recording and plan if needed. Start a new session for the next task/participant.
+   Reset clears working state but retains the recording. Logs never restore old preferences.
 
-## What to observe
+Normal unrecorded conversations remain available. P00 is reserved for validation, and preflight
+records are separately marked. Do not include them in participant results.
 
-- Can the participant supply preferences and understand what the agent still needs?
-- Is the summary accurate, and is approval explicit?
-- Do they distinguish the requested dish from a substituted retrieved recipe?
-- Can they distinguish **approved by you** from **data verified**?
-- Does the requested edit leave unrelated meals and approvals unchanged?
-- Can they find recipe sources, per-person versus household amounts, and the shopping list?
-- Record elapsed time, facilitator interventions, errors, and recovery attempts.
-- A successful task ends with the intended meals approved and the shopping list found; record
-  data completeness separately, including remaining warnings and known conflicts.
+## System B and observation records
 
-## After each participant
+Follow Gabriele's baseline procedure: export the transcript and use a consented screen recording
+for timing. This planner does not implement or log the baseline. Collect the same explicit final
+acceptance and shopping-list outcome for both systems. Use docs/pilot_observations.csv as the
+blank template; save completed copies under ignored outputs/pilot/, not over the tracked template.
 
-Ask for 1–7 ratings of ease, sense of control, and confidence that they understand the limitations.
-These are informal pilot questions, not a validated questionnaire. Ask: What was confusing?
-What did you expect to happen? Did the agent ever change something without your permission?
-What would you improve first? Record one short anonymous observation or quote, with permission.
+## What the records can and cannot establish
 
-Use `docs/pilot_observations.csv` for notes. Leave results blank until actual participants complete
-the study. Do not claim statistical conclusions from two participants. Summarize recurring issues
-and prioritize fixes for the next iteration. Reset the session before the next participant.
+The JSONL records contain UTC timestamps, a session ID, sequence numbers, laptop and participant
+codes, model/provider, code version, messages, logical tool calls, model/turn timings, accepted
+approvals, and menu snapshots. Explicit task acceptance and shopping-list views support the
+four-meal/15-minute completion definition. Logging details are in SESSION_LOGGING.md.
 
-## Readiness and stop conditions
+The summary script audits sequence/completeness and computes observed timing/count metrics.
+Constraint violations, correction uptake, and priority alignment still need the agreed human/LLM
+labels. No corrections means N/A, not zero. Both researchers label pilot transcripts independently
+using the deck's rubric. Report descriptive results for this two-person pilot.
 
-Before the pilot, run the test suite and a live demo rehearsal. Stop and fix any loss of an
-unaffected approval, hidden known restriction conflict, fabricated numbers, inability to reset,
-or leakage of one participant's session into another. If the provider or recipe service is down,
-explain the outage and reschedule rather than presenting simulated outputs as live results.
+Approval does not mean every value is verified. Missing cooking times remain unavailable.
+Nutrition and costs are estimates, servings are assumed before scaling, and unknown ingredient
+quantities can make the shopping list partial. Preserve these distinctions when judging outcomes.
+
+## Stop conditions
+
+Stop a task if the recording fails, the wrong participant is shown, sessions mix, or a correction
+silently changes unrelated approved meals. Record the issue. Provider or recipe failures should
+be shown honestly; do not replace a failed live task with staged output. A session reset or app
+shutdown preserves its log; a crash can leave an incomplete recording, which must not be labeled
+a completed study session.

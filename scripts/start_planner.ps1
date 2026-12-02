@@ -1,4 +1,10 @@
-param([int]$Port = 8765, [string]$Model = 'gpt-6.1-sol')
+param(
+    [int]$Port = 8765,
+    [ValidateSet('auto', 'codex', 'openrouter')][string]$Provider = 'auto',
+    [string]$Model = '',
+    [string]$LaptopId = 'L01',
+    [string]$LogDirectory = ''
+)
 $ErrorActionPreference = 'Stop'
 $plannerRoot = Split-Path -Parent $PSScriptRoot
 $plannerPython = Join-Path $plannerRoot '.venv/Scripts/python.exe'
@@ -8,4 +14,8 @@ if (-not (Test-Path -LiteralPath $plannerPython)) {
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location -LiteralPath $plannerRoot
-& $plannerPython 'web_app.py' '--provider' 'codex' '--model' $Model '--port' $Port '--open'
+$plannerArguments = @('web_app.py', '--provider', $Provider, '--port', $Port, '--laptop-id', $LaptopId, '--open')
+if ($Model) { $plannerArguments += @('--model', $Model) }
+if ($LogDirectory) { $plannerArguments += @('--log-dir', $LogDirectory) }
+& $plannerPython @plannerArguments
+exit $LASTEXITCODE
