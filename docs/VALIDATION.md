@@ -11,12 +11,18 @@
 | `node --check web/app.js` | Passed |
 | `preflight.py --live --provider codex --model gpt-6.1-sol --laptop-id L01` | Passed: real authenticated model response, live recipe/estimates and flushed/readable recording |
 | `scripts/check_live_ui.py --url http://127.0.0.1:8881 --recording` | Passed in **79.42 seconds**: four approved meals, isolated replacement, shopping view, explicit acceptance, JSONL download/audit, export and reset |
+| Same recorded HTTP scenario on committed build `2530cd5` | Passed again in **77.33 seconds**; audited 94 JSONL events with explicit acceptance and a complete recording |
+| Fresh clone of `2530cd5`, `scripts/setup_planner.ps1`, live preflight with `--expected-commit` | Passed with a new virtual environment: Python 3.9.6, pydantic 2.13.5, httpx 0.28.1, python-dotenv 1.2.1; real local Codex login and food services verified |
 
 New tests cover logging order, concurrent durable writes, secret masking, unavailable storage,
 invalid JSON event data, actual accepted approval/menu evidence, rejected actions, provider errors,
 CLI recording, consent and anonymous codes, duplicate-message protection, reset during a pending
 reply, current-session-only log access, four-meal task completion, and recording-summary audits.
 Static preflight never claims live authentication; the wrong source commit fails the release check.
+
+A redirected PowerShell demo run exposed a legacy cp1255 console encoding failure when printing
+Unicode meal output. The demo entry point now explicitly uses UTF-8 for stdout/stderr, as the
+main CLI already did. This failure was a console/output issue, not a successful rehearsal.
 
 These live checks used development source on the accessible Windows laptop. P00 and preflight
 records are validation data under ignored `outputs/`; no participant study has been conducted.
