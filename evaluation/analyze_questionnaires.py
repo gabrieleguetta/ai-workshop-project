@@ -1,14 +1,17 @@
 """Analyse the study questionnaires exported from Google Forms.
 
-Export each form's responses as CSV (Responses tab > ⋮ > Download responses), then:
+Needs NumPy, pandas and SciPy:  pip install -r evaluation/requirements.txt
 
-    python evaluation/analyze_questionnaires.py pre.csv post.csv pairwise.csv --out results
+Export each form's responses as CSV (Responses tab > ⋮ > Download responses) into
+evaluation/data/ (git-ignored, as is evaluation/results/), then:
+
+    python evaluation/analyze_questionnaires.py evaluation/data/pre.csv evaluation/data/post.csv evaluation/data/pairwise.csv
     python evaluation/analyze_questionnaires.py --demo      # fake data + self-check
 
 System A = Nutrition Planner, System B = plain chat. Every form question title starts
 with its item code ("U1. ..."), set by create_forms.gs; columns are found by that code.
 
-Writes to --out:
+Writes to --out (default evaluation/results):
     results.md         all tables and tests, ready to copy into the results slides
     participants.csv   one row per participant: order, UMUX, TLX, pairwise composites
     priorities.csv     each participant's top-ranked priority (input for the LLM judge)
@@ -95,6 +98,20 @@ def wilcoxon(x: pd.Series) -> str:
     return f"Wilcoxon signed-rank: W = {w.statistic:.1f}, p = {w.pvalue:.3f}"
 
 
+def check_ids(pre: set, post: set, pair: set, wide: pd.DataFrame) -> list[str]:
+    """IDs missing from a form, and IDs without both a System A and a System B post-task row."""
+    problems = []
+    for name, have in [("pre-session", pre), ("post-task", post), ("pairwise", pair)]:
+        missing = sorted((pre | post | pair) - have)
+        if missing:
+            problems.append(f"missing from {name} form: {', '.join(missing)}")
+    for s in "AB":
+        missing = sorted(wide.index[wide[f"umux_{s}"].isna()])
+        if missing:
+            problems.append(f"no System {s} post-task row (excluded from A/B tests): {', '.join(missing)}")
+    return problems
+
+
 def table(df: pd.DataFrame) -> str:
     return "```\n" + df.round(2).to_string() + "\n```\n"
 
@@ -104,6 +121,7 @@ def table(df: pd.DataFrame) -> str:
 def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     pre, post, pair = (pd.read_csv(p, dtype=str) for p in (pre_csv, post_csv, pair_csv))
+    pre = pre[~ids(pre).duplicated(keep="last")]  # a resubmission replaces the first
     md: list[str] = ["# Questionnaire results\n\n"]
 
     # Post-task: UMUX and raw NASA-TLX per participant and system.
@@ -119,6 +137,7 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     p = p.drop_duplicates(["id", "system"], keep="last")  # a resubmission replaces the first
     wide = p.pivot(index="id", columns="system", values=["umux", "tlx"])
     wide.columns = [f"{m}_{s}" for m, s in wide.columns]
+    wide = wide.reindex(columns=["umux_A", "umux_B", "tlx_A", "tlx_B"])  # a system may be missing
     first = p[p["task"] == "1"].set_index("id")["system"]
     wide["order"] = first.map({"A": "A→B", "B": "B→A"})
 
@@ -130,14 +149,20 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     wide["outcome"] = pw[OUTCOME].mean(axis=1)
     wide["interaction"] = pw[INTERACTION].mean(axis=1)
 
-    n = len(wide)
+    # Data checks: IDs must match across the three forms and each needs both systems.
+    problems = check_ids(set(ids(pre)), set(p["id"]), set(pw.index), wide)
+    if problems:
+        md.append("## Data checks: fix these IDs before reporting\n\n" + "".join(f"- {x}\n" for x in problems) + "\n")
+        print("WARNING:\n  " + "\n  ".join(problems), file=sys.stderr)
+
+    n = int(wide[["umux_A", "umux_B"]].notna().all(axis=1).sum())  # complete A/B pairs
     if n < PILOT_N:
-        md.append(f"> **{n} participants: pilot-sized sample. Report descriptives; treat any "
+        md.append(f"> **{n} complete A/B pairs: pilot-sized sample. Report descriptives; treat any "
                   "p-value below as illustrative only.**\n")
 
     # Participants and pre-session.
     pre_ids = ids(pre)
-    md.append(f"\n## Participants (n = {n})\n")
+    md.append(f"\n## Participants (n = {len(pre)} pre-session)\n")
     for code in ["P1", "P3", "P4", "P5"]:
         counts = pre[col(pre, code)].value_counts().rename("count").to_frame()
         md.append(f"**{col(pre, code)}**\n\n" + table(counts))
@@ -160,6 +185,7 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
         "mean A": [wide["umux_A"].mean(), wide["tlx_A"].mean()],
         "mean B": [wide["umux_B"].mean(), wide["tlx_B"].mean()],
         "mean A−B": [(wide["umux_A"] - wide["umux_B"]).mean(), (wide["tlx_A"] - wide["tlx_B"]).mean()],
+        "n pairs": [(wide["umux_A"] - wide["umux_B"]).notna().sum(), (wide["tlx_A"] - wide["tlx_B"]).notna().sum()],
     }, index=["UMUX", "NASA-TLX"])
     md.append(table(summary))
     md.append(f"- UMUX A−B: {paired_test(wide['umux_A'] - wide['umux_B'])}\n")
@@ -173,13 +199,15 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     for code in OUTCOME + INTERACTION:
         x = pw[code].dropna()
         rows.append({
-            "item": code, "mean": x.mean(),
+            "item": code, "n": len(x), "mean": x.mean(),
             "prefer A %": (x > 0).mean() * 100, "no diff %": (x == 0).mean() * 100,
             "prefer B %": (x < 0).mean() * 100, "test vs. no difference": wilcoxon(x),
         })
     md.append(table(pd.DataFrame(rows).set_index("item")))
-    md.append(f"- Outcome composite: mean {wide['outcome'].mean():.2f}; {wilcoxon(wide['outcome'])}\n")
-    md.append(f"- Interaction composite: mean {wide['interaction'].mean():.2f}; {wilcoxon(wide['interaction'])}\n\n")
+    for name in ["outcome", "interaction"]:
+        x = wide[name]
+        md.append(f"- {name.capitalize()} composite (n = {x.notna().sum()}): mean {x.mean():.2f}; {wilcoxon(x)}\n")
+    md.append("\n")
 
     # Reliability.
     u_adj = pd.DataFrame({"U1": u["U1"] - 1, "U2": 7 - u["U2"], "U3": u["U3"] - 1, "U4": 7 - u["U4"]})
@@ -202,7 +230,7 @@ def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
             if ans.strip():
                 open_md.append(f"- **{pid}**: {ans.strip()}\n")
     (out / "open_answers.md").write_text("".join(open_md), encoding="utf-8")
-    print(f"Wrote results for {n} participants to {out}/")
+    print(f"Wrote results for {n} complete A/B pairs to {out}/")
 
 
 # ---------- demo / self-check ----------
@@ -265,15 +293,29 @@ def self_check() -> None:
         assert set(people["order"]) == {"A→B", "B→A"}
         assert len(pd.read_csv(folder / "results" / "priorities.csv")) == 8
         print((folder / "results" / "results.md").read_text(encoding="utf-8")[:1500])
+
+        # Bad data: a duplicated pre-session row, a mistyped post-task ID, then A-only post rows.
+        pre_csv, post_csv, pair_csv = (folder / f for f in ("pre.csv", "post.csv", "pairwise.csv"))
+        pre_df, post_df = pd.read_csv(pre_csv), pd.read_csv(post_csv)
+        pd.concat([pre_df, pre_df.iloc[[0]]]).to_csv(pre_csv, index=False)
+        post_df.loc[1, "ID. Participant ID"] = "P99"
+        post_df.to_csv(post_csv, index=False)
+        analyze(pre_csv, post_csv, pair_csv, out=folder / "bad")
+        assert len(pd.read_csv(folder / "bad" / "priorities.csv")) == 8
+        report = (folder / "bad" / "results.md").read_text(encoding="utf-8")
+        assert "P99" in report and "7 complete A/B pairs" in report
+        post_df[post_df["S. Which system"] == "A"].to_csv(post_csv, index=False)
+        analyze(pre_csv, post_csv, pair_csv, out=folder / "bad")  # must not crash
     print("\nSelf-check passed.")
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")  # report text has − and α; Windows consoles default to cp1252
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pre", nargs="?", type=Path)
     ap.add_argument("post", nargs="?", type=Path)
     ap.add_argument("pairwise", nargs="?", type=Path)
-    ap.add_argument("--out", type=Path, default=Path("results"))
+    ap.add_argument("--out", type=Path, default=Path("evaluation/results"))
     ap.add_argument("--demo", action="store_true", help="run on fake data and check the output")
     args = ap.parse_args()
     if args.demo:
