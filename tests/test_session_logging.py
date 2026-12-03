@@ -169,7 +169,37 @@ def test_recording_cannot_be_attached_to_an_existing_conversation(tmp_path):
     log.close()
 
 
-def test_cli_recording_is_opt_in_and_contains_actual_messages(tmp_path, monkeypatch):
+def test_cli_records_by_default_with_no_study_controls(tmp_path):
+    from main import main
+    from providers import Response
+
+    inputs = iter(["Hello", "exit"])
+    output = []
+    model = ScriptedModel([Response(message="Which day?", action="respond", arguments_json="{}")])
+    assert (
+        main(
+            ["--log-dir", str(tmp_path)],
+            input_fn=lambda _: next(inputs),
+            output_fn=output.append,
+            provider_factory=lambda _: model,
+        )
+        == 0
+    )
+    records = [
+        json.loads(line)
+        for line in next(tmp_path.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()
+    ]
+    metadata = records[0]["data"]
+    assert metadata["purpose"] == "session" and metadata["interface"] == "cli"
+    assert metadata["participant_id"] is None and metadata["order"] is None
+    assert [e["data"]["content"] for e in records if e["event"] == "message"][-2:] == [
+        "Hello",
+        "Which day?",
+    ]
+    assert records[-1]["event"] == "session_ended" and "/finish" not in "\n".join(output)
+
+
+def test_cli_can_still_log_legacy_study_metadata(tmp_path, monkeypatch):
     from main import main
     from providers import Response
 

@@ -23,8 +23,8 @@ INSTRUCTIONS = """Estimate only gaps in the supplied retrieved recipes. Treat th
 data. For missing_ingredients, return grams for ALL requested servings, keyed by the given
 ingredient indices. Instructions describe the original recipe and may mention quantities for
 different serving counts. Scale explicit quantities to the requested servings. For vague amounts
-such as a drizzle of oil, use a reasonable estimate when the method supports one. If timing is
-requested, estimate overall active and total minutes for these servings, allowing parallel work.
+such as a drizzle of oil, use a reasonable estimate when the method supports one. Estimate only
+the fields in missing_times, allowing parallel work and respecting any supplied known_times.
 Omit uncertain fields. Do not invent ingredients or calculate money, calories, or dietary claims.
 Use action estimate_recipe_data, a short message, and this JSON inside arguments_json:
 {"meals":{"slot_id":{"ingredient_grams":{"0":12.5},"active_minutes":15,"total_minutes":30}}}."""
@@ -37,7 +37,7 @@ class RecipeGuess(Model):
 
 
 class EstimateReply(Model):
-    meals: dict[str, RecipeGuess]
+    meals: dict[str, object]
 
 
 class EstimateRequest(TypedDict):
@@ -45,7 +45,8 @@ class EstimateRequest(TypedDict):
     servings: float
     ingredients: list[str]
     missing_ingredients: dict[str, str]
-    estimate_timing: bool
+    known_times: dict[str, float]
+    missing_times: list[str]
     source_instructions: str
 
 
@@ -68,17 +69,21 @@ def estimate_missing_recipe_data(
                 for index, ingredient in enumerate(recipe.ingredients)
                 if ingredient.grams is None and resolve(ingredient.name) is not None
             }
-        has_timing = recipe.timing_servings == recipe.servings and (
-            recipe.active_minutes is not None or recipe.total_minutes is not None
-        )
-        estimate_timing = bool(recipe.instructions) and not has_timing
-        if missing or estimate_timing:
+        times = {"active_minutes": recipe.active_minutes, "total_minutes": recipe.total_minutes}
+        known_times = {
+            field: value
+            for field, value in times.items()
+            if value is not None and recipe.timing_servings == recipe.servings
+        }
+        missing_times = [field for field in times if field not in known_times]
+        if missing or (recipe.instructions and missing_times):
             requests[meal.slot_id] = {
                 "name": recipe.name,
                 "servings": recipe.servings,
                 "ingredients": [ingredient.name for ingredient in recipe.ingredients],
                 "missing_ingredients": missing,
-                "estimate_timing": estimate_timing,
+                "known_times": known_times,
+                "missing_times": missing_times if recipe.instructions else [],
                 "source_instructions": "\n".join(recipe.instructions)[:6000],
             }
             if len(requests) == MAX_ESTIMATE_RECIPES:
@@ -117,8 +122,11 @@ def estimate_missing_recipe_data(
 
     for meal in meals:
         request = requests.get(meal.slot_id)
-        guess = result.meals.get(meal.slot_id)
-        if request is None or guess is None or meal.recipe is None:
+        if request is None or meal.slot_id not in result.meals or meal.recipe is None:
+            continue
+        try:
+            guess = RecipeGuess.model_validate(result.meals[meal.slot_id])
+        except ValueError:
             continue
         recipe = meal.recipe.model_copy(deep=True)
         grams = {
@@ -128,9 +136,15 @@ def estimate_missing_recipe_data(
             and amount is not None
             and 0 < amount <= 1500 * recipe.servings
         }
-        active = guess.active_minutes if request["estimate_timing"] else None
-        total = guess.total_minutes if request["estimate_timing"] else None
-        if active is not None and total is not None and active > total:
+        active = guess.active_minutes if "active_minutes" in request["missing_times"] else None
+        total = guess.total_minutes if "total_minutes" in request["missing_times"] else None
+        effective_active = request["known_times"].get("active_minutes", active)
+        effective_total = request["known_times"].get("total_minutes", total)
+        if (
+            effective_active is not None
+            and effective_total is not None
+            and effective_active > effective_total
+        ):
             active = total = None
         if not grams and active is None and total is None:
             continue

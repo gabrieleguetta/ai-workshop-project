@@ -228,6 +228,10 @@ class BrowserSession:
         return None
 
 
+class SessionChangedError(Exception):
+    """The browser's session ended or was replaced since it loaded the page."""
+
+
 class PlannerServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -284,7 +288,9 @@ class PlannerServer(ThreadingHTTPServer):
         session.start_recording(recorder)
         return session
 
-    def session(self, cookie: str) -> tuple[str, BrowserSession, bool]:
+    def session(
+        self, cookie: str, expected_id: Optional[str] = None
+    ) -> tuple[str, BrowserSession, bool]:
         jar = SimpleCookie()
         try:
             jar.load(cookie)
@@ -300,8 +306,15 @@ class PlannerServer(ThreadingHTTPServer):
             for key in expired:
                 self.sessions[key].close("expired")
                 del self.sessions[key]
-            if sid in self.sessions:
-                return sid, self.sessions[sid], False
+            current = self.sessions.get(sid)
+            if current:
+                if expected_id is not None and (
+                    current.recorder is None or current.recorder.session_id != expected_id
+                ):
+                    raise SessionChangedError()
+                return sid, current, False
+            if expected_id is not None:
+                raise SessionChangedError()
             if len(self.sessions) >= 30:
                 raise ValueError("Too many sessions are open. Restart the local planner.")
             sid = secrets.token_urlsafe(32)
@@ -360,7 +373,12 @@ class PlannerHandler(BaseHTTPRequestHandler):
             pass
 
     def current(self) -> tuple[str, BrowserSession, bool]:
-        return self.server.session(self.headers.get("Cookie", ""))
+        return self.server.session(
+            self.headers.get("Cookie", ""), self.headers.get("X-Planner-Session")
+        )
+
+    def session_changed(self) -> None:
+        self.respond({"error": "This session has changed. Refresh the page to continue."}, 409)
 
     def do_GET(self) -> None:
         if not self.trusted():
@@ -394,6 +412,9 @@ class PlannerHandler(BaseHTTPRequestHandler):
             return
         try:
             sid, session, fresh = self.current()
+        except SessionChangedError:
+            self.session_changed()
+            return
         except ValueError as error:
             self.respond({"error": str(error)}, 503)
             return
@@ -402,6 +423,9 @@ class PlannerHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/recording":
             with session.lock:
+                if session.closed:
+                    self.session_changed()
+                    return
                 recorder = session.recorder
                 if not recorder:
                     self.respond({"error": "This session is not being recorded."}, 404)
@@ -420,6 +444,9 @@ class PlannerHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/export":
             with session.lock:
+                if session.closed:
+                    self.session_changed()
+                    return
                 if session.busy:
                     self.respond({"error": "Wait for the current reply before exporting."}, 409)
                     return
@@ -440,6 +467,8 @@ class PlannerHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         try:
             self.handle_post()
+        except SessionChangedError:
+            self.session_changed()
         except RecordingError as error:
             self.respond({"error": str(error)}, 507)
 
@@ -497,6 +526,9 @@ class PlannerHandler(BaseHTTPRequestHandler):
                 self.respond({"error": "Unknown plan view."}, 400)
                 return
             with session.lock:
+                if session.closed:
+                    self.session_changed()
+                    return
                 plan = session.view
                 if plan is None:
                     self.respond({"error": "Plan views are available in Planner mode."}, 409)

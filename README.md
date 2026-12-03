@@ -76,6 +76,7 @@ python main.py
 On macOS/Linux use `source .venv/bin/activate` and `cp .env.example .env`.
 Real `.env` files are ignored. Never commit credentials or Codex authentication caches.
 Type naturally, for example “Plan Monday lunch and dinner for two; dinner must be quick”.
+The terminal planner also saves a recording automatically in `outputs/sessions/`.
 Type `exit`, or send EOF, to leave.
 
 ## Choose a model provider
@@ -203,7 +204,7 @@ real end-to-end persona evaluation. Exact executed commands and counts are recor
 | --- | --- |
 | `main.py` | CLI, configuration, fresh run, clean exit |
 | `web_app.py`, `web/` | Local HTTP UI, isolated sessions, pilot consent and task completion |
-| `session_logging.py` | Opt-in timestamped JSONL, secret masking, durable writes |
+| `session_logging.py` | Timestamped JSONL recordings, secret masking, durable writes |
 | `preflight.py` | Source, dependencies, recording and real provider/food checks per laptop |
 | `agent.py` | Runtime instructions and bounded single-agent loop |
 | `providers.py` | OpenRouter and isolated Codex structured-response adapters |

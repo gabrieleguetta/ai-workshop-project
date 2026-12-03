@@ -66,6 +66,7 @@ async function api(path, payload) {
       : {
           method: "POST",
           headers: {
+            ...sessionHeaders(),
             "Content-Type": "application/json",
             "X-Planner-Request": "1",
           },
@@ -76,6 +77,10 @@ async function api(path, payload) {
   if (!response.ok)
     throw new Error(data.error || "The request could not be completed.");
   return data;
+}
+function sessionHeaders() {
+  const id = app.data?.recording?.session_id;
+  return id ? { "X-Planner-Session": id } : {};
 }
 function showError(message) {
   $("error").textContent = message || "";
@@ -184,7 +189,10 @@ async function downloadRecording() {
   const generation = app.generation;
   const filename = app.data.recording.file;
   try {
-    const response = await fetch("/api/recording");
+    const response = await fetch("/api/recording", {
+      headers: sessionHeaders(),
+    });
+    if (response.status === 409) throw new Error((await response.json()).error);
     if (!response.ok)
       throw new Error(
         "The recording is not available yet. Wait for the current reply.",
@@ -481,26 +489,20 @@ function mealCard(meal) {
     meal.calories_per_person ??
     (estimate?.total_kcal != null ? estimate.total_kcal / meal.diners : null);
   const cost = meal.cost ?? estimate?.price?.amount ?? null;
-  const sourceMinutes = meal.active_minutes ?? meal.total_minutes;
+  const activeMinutes = meal.active_minutes ?? estimate?.active_minutes ?? null;
   const minutes =
-    sourceMinutes ??
-    estimate?.active_minutes ??
-    estimate?.total_minutes ??
-    null;
+    activeMinutes ?? meal.total_minutes ?? estimate?.total_minutes ?? null;
   const calorieLabel =
     meal.calories_per_person === null && calories !== null
       ? "AI estimate"
       : "estimate";
   const costLabel =
     meal.cost === null && cost !== null ? "AI estimate" : "estimate";
+  const sourceMinutes =
+    activeMinutes !== null ? meal.active_minutes : meal.total_minutes;
   const timeLabel =
-    sourceMinutes !== null
-      ? meal.active_minutes !== null
-        ? "active time"
-        : "total time"
-      : estimate?.active_minutes != null
-        ? "active time · AI estimate"
-        : "total time · AI estimate";
+    (activeMinutes !== null ? "active time" : "total time") +
+    (sourceMinutes === null ? " · AI estimate" : "");
   append(
     card,
     append(
@@ -852,10 +854,16 @@ function apply(data) {
   updateComposer();
 }
 async function refresh() {
+  if (app.renewing) return;
   const generation = app.generation;
   try {
     const data = await api("/api/state");
-    if (generation === app.generation) apply(data);
+    if (generation !== app.generation) return;
+    if (app.data && data.recording.session_id !== app.data.recording.session_id) {
+      replaceSession(data);
+    } else {
+      apply(data);
+    }
   } catch (error) {
     if (generation === app.generation)
       showError(
@@ -998,7 +1006,8 @@ $("export").addEventListener("click", async () => {
   const filename =
     app.data.mode === "plain" ? "plain-chat.txt" : "table-meal-plan.txt";
   try {
-    const response = await fetch("/api/export");
+    const response = await fetch("/api/export", { headers: sessionHeaders() });
+    if (response.status === 409) throw new Error((await response.json()).error);
     if (!response.ok) throw new Error("Wait for the reply before downloading.");
     const content = await response.blob();
     if (generation !== app.generation) return;

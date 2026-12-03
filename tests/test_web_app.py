@@ -345,3 +345,29 @@ def test_plain_chat_records_text_and_timing_automatically_without_claiming_task_
         assert (
             data["logical_tool_calls"] == data["menu_snapshots"] == data["accepted_decisions"] == 0
         )
+
+
+def test_stale_browser_tab_cannot_send_plain_text_into_a_new_planner_session():
+    with running(plain_provider=TextModel()) as (server, client, planner):
+        plain = (
+            client.post("/api/reset", headers=HEADERS, json={"mode": "plain"})
+            .raise_for_status()
+            .json()
+        )
+        stale = {"X-Planner-Session": plain["recording"]["session_id"]}
+        planner_session = (
+            client.post("/api/reset", headers=HEADERS, json={"mode": "planner"})
+            .raise_for_status()
+            .json()
+        )
+        payload = {"message": "Plain chat private text", "request_id": "stale-tab"}
+        response = client.post("/api/message", headers={**HEADERS, **stale}, json=payload)
+        assert response.status_code == 409 and planner.calls == 0
+        assert client.get("/api/recording", headers=stale).status_code == 409
+
+        client.cookies.clear()
+        count = len(list(server.log_directory.glob("*.jsonl")))
+        response = client.post("/api/message", headers={**HEADERS, **stale}, json=payload)
+        assert response.status_code == 409 and planner.calls == 0
+        assert len(list(server.log_directory.glob("*.jsonl"))) == count
+        assert planner_session["mode"] == "planner"

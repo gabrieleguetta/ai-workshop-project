@@ -1,9 +1,10 @@
 # Session recordings
 
-Both web modes start a new recording automatically. Use **Download recording** for the current
-JSONL file. Planner logs condition A. Plain chat logs condition B with messages and timing only.
-The web app assigns a session ID and laptop code. If running an evaluation, keep the participant
-code, order, and recording filename in the facilitator's observation sheet.
+Both web modes and the terminal planner start a new recording automatically. Use **Download
+recording** in the web UI for the current JSONL file. Planner logs condition A. Plain chat logs
+condition B with messages and timing only. Each recording includes a session ID and laptop code.
+If running an evaluation, keep the participant code, order, and recording filename in the
+facilitator's observation sheet.
 
 Files are created exclusively under `outputs/sessions/` by default, named with a UTC timestamp,
 session label, and random session suffix. Every event is one UTF-8 JSON line with
@@ -39,18 +40,17 @@ Recording failures are visible and stop further input. Reset or a mode change cl
 and opens a new one. An interrupted process can leave a file without an end marker. The audit
 reports whether the marker was written.
 
-## CLI recording for System A
+## Legacy CLI study recordings
 
 ```powershell
 .venv\Scripts\python main.py --provider codex --model gpt-6.1-sol --record --participant P01 --order A-B
 ```
 
-Enabling CLI recording confirms that consent was already obtained. Set the laptop code in `.env`
-and pass the participant's order using `--order A-B` or `--order B-A`. `/finish` explicitly accepts
-the whole menu after four meals are approved and the shopping list for the current menu revision
-has been displayed. `exit`,
-EOF, and Ctrl+C close the recording without claiming task success. Use `--recording-purpose
-validation --participant P00` for developer checks.
+The legacy `--record` option adds study metadata after consent. Set the laptop code in `.env`
+and pass the participant's order using `--order A-B` or `--order B-A`. In this mode, `/finish`
+explicitly accepts the whole menu after four meals are approved and the shopping list for the
+current menu revision has been displayed. Use `--recording-purpose validation --participant P00`
+for developer checks. In all terminal sessions, `exit`, EOF, and Ctrl+C close the recording.
 
 ## Audit and measurable summary
 
@@ -63,7 +63,7 @@ no message contents. It reports explicit acceptance, success within 15 minutes, 
 duration, user turns, tool/model calls, accepted decisions, and mean/p90 turn processing times.
 P90 uses the nearest-rank definition. Acceptance without four meals and a shown shopping list
 is not success. Violation and correction-uptake labels are deliberately left to the study rubric.
-For automatic web recordings, the audit leaves acceptance, success, and capped duration blank for manual scoring.
+For automatic recordings, the audit leaves acceptance, success, and capped duration blank for manual scoring.
 Use the timestamp of the actual acceptance message in the transcript and verify the shopping list.
 
 For the live developer check, run `scripts/check_live_ui.py --url http://127.0.0.1:8765` against

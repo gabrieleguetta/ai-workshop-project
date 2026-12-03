@@ -141,23 +141,16 @@ def menu(session: Session) -> str:
         if meal.recipe:
             recipe = meal.recipe
             estimate = meal.model_estimate
-            times = [
-                f"{value:g} " + f"min {kind}"
-                for value, kind in (
-                    (recipe.active_minutes, "active"),
-                    (recipe.total_minutes, "total"),
+            times = []
+            for field, kind in (("active_minutes", "active"), ("total_minutes", "total")):
+                source_time = (
+                    getattr(recipe, field) if recipe.timing_servings == slot.diners else None
                 )
-                if value is not None and recipe.timing_servings == slot.diners
-            ]
-            if not times and estimate:
-                times = [
-                    f"~{value:g} min {kind} (AI estimate)"
-                    for value, kind in (
-                        (estimate.active_minutes, "active"),
-                        (estimate.total_minutes, "total"),
-                    )
-                    if value is not None
-                ]
+                estimated_time = getattr(estimate, field) if estimate else None
+                if source_time is not None:
+                    times.append(f"{source_time:g} min {kind}")
+                elif estimated_time is not None:
+                    times.append(f"~{estimated_time:g} min {kind} (AI estimate)")
             lines.append("  " + ("; ".join(times) or "Time unavailable"))
         else:
             lines.append("  " + "Provisional suggestion; recipe and time pending integration")

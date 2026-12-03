@@ -100,3 +100,33 @@ def test_missing_recipe_does_not_trigger_model_recipe_invention():
     meal = Meal(slot_id="d1-dinner", name="Lemon chicken", recipe_status="not_found")
     estimate_missing_recipe_data(provider, FoodTools(), [meal])
     assert provider.requests == [] and meal.model_estimate is None
+
+
+def test_estimates_only_missing_times_and_keeps_valid_meals_in_partial_response():
+    class PartialEstimator(Estimator):
+        def complete(self, messages, *, timeout=None):
+            response = super().complete(messages, timeout=timeout)
+            payload = json.loads(response.arguments_json)
+            if "d1-dinner" in payload["meals"]:
+                payload["meals"]["d1-dinner"]["total_minutes"] = "unknown"
+            response.arguments_json = json.dumps(payload)
+            return response
+
+    tools, provider = FrenchOnionTools(), PartialEstimator()
+    lunch = Meal(slot_id="d1-lunch", name="Chicken", recipe=retrieved_recipe())
+    lunch.recipe.timing_servings = lunch.recipe.servings
+    lunch.recipe.total_minutes = 30
+    dinner = Meal(slot_id="d1-dinner", name="Chicken", recipe=retrieved_recipe())
+    estimate_missing_recipe_data(provider, tools, [lunch, dinner])
+
+    request = provider.requests[0]["d1-lunch"]
+    assert request["known_times"] == {"total_minutes": 30}
+    assert request["missing_times"] == ["active_minutes"]
+    assert lunch.model_estimate.active_minutes == 20
+    assert lunch.model_estimate.total_minutes is None and lunch.recipe.total_minutes == 30
+    assert dinner.model_estimate is None
+
+    lunch.recipe.total_minutes = 10
+    estimate_missing_recipe_data(provider, tools, [lunch])
+    assert lunch.model_estimate.active_minutes is None
+    assert lunch.model_estimate.total_kcal > 0

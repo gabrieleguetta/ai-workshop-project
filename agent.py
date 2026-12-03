@@ -95,8 +95,8 @@ Never promise verified allergy package safety from generic ingredients. Treat th
 fields as approximate display values. They do not verify constraints or targets. Unknown times, recipes,
 nutrition or prices get short user-friendly pending messages. Do not expose schemas, classes,
 stack traces or internal errors. Never retry a disconnected tool or ask the user to connect it.
-Planning state is never restored from past sessions. In the web app, every session records
-messages and state changes for evaluation; never promise that recording is disabled. At completion Python renders the
+Planning state is never restored from past sessions. The app records messages and state changes
+for evaluation. At completion Python renders the
 latest menu, recipes, and consolidated shopping list from the SAME state. Missing quantities
 make the list partial. No purchasing, deliveries, medical coaching or inventory features.
 
