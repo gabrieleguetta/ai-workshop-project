@@ -13,3 +13,31 @@
 .stat-caption,.composer-caption{font-size:.75rem;line-height:1.5}
 .pilot-panel{background:#e9f0f8;border:1px solid #b8ccdf;border-radius:12px;padding:17px 19px;margin-bottom:20px}.pilot-panel.failed{background:#fff0eb;border-color:#eab3a7}.pilot-panel h3{font-size:1rem;margin:0 0 8px}.pilot-panel p{font-size:.9rem;line-height:1.6;margin:5px 0 12px}.pilot-panel .button{margin:5px 8px 0 0;white-space:normal}.pilot-label{display:block;font-size:.9rem;margin:18px 0 7px}#pilot-participant,#pilot-order{font:inherit;padding:10px 12px;border:1px solid #c8d7ce;border-radius:8px;width:100%;background:white;color:var(--text)}.pilot-consent{display:flex;gap:10px;line-height:1.6;margin:20px 0;font-size:.9rem}.pilot-consent input{width:19px;height:19px;flex-shrink:0;accent-color:var(--ink)}.pilot-form-error{color:var(--danger)!important;font-size:.9rem!important}
 @media(max-width:780px){#demo-toggle{display:inline-block}.header-actions{flex-wrap:wrap}.progress li{font-size:.75rem}}
+
+.mode-select {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid #cfdad3;
+  border-radius: 9px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: .89rem;
+}
+.mode-select:focus-visible { outline: 3px solid #82a797; outline-offset: 3px; }
+.mode-select:disabled { opacity: .5; }
+.app-layout.plain-mode { grid-template-columns: minmax(0, 1fr); }
+.plain-mode .conversation {
+  width: min(100%, 820px);
+  margin-inline: auto;
+  border-inline: 1px solid var(--line);
+  min-width: 0;
+}
+.plain-mode .chat { padding-inline: clamp(22px, 5vw, 42px); }
+.plain-mode .message.user .message-body { max-width: 85%; margin-left: auto; }
+.plain-mode .message.user .message-label { justify-content: flex-end; }
+.plain-mode .message.assistant .message-label::before { content: '⋯'; }
+.plain-pilot-slot > .pilot-panel { margin: 14px 22px 0; }
+@media (max-width: 780px) {
+  .mode-select { font-size: .75rem; padding: 8px; }
+  .plain-mode .conversation { border-inline: 0; min-height: 560px; height: 82dvh; max-height: none; }
+}

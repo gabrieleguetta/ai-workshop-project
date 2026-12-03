@@ -8,6 +8,8 @@ const app = {
   chatCount: 0,
   busySince: 0,
   timer: null,
+  renewing: false,
+  nextMode: null,
   checked: new Set(),
 };
 function el(tag, cls, text) {
@@ -82,6 +84,7 @@ function showError(message) {
 function blocked() {
   return (
     !app.data ||
+    app.renewing ||
     app.data.busy ||
     app.data.pilot_finished ||
     app.data.recording?.failed
@@ -89,16 +92,33 @@ function blocked() {
 }
 function renderIdentity(data) {
   const pilot = Boolean(data.recording?.enabled);
-  $("brand-symbol").textContent = pilot ? "A" : "t";
-  $("brand-word").textContent = pilot ? "System A" : "table";
-  $("brand-period").hidden = pilot;
-  $("brand").setAttribute("aria-label", pilot ? "System A home" : "Table home");
+  const plain = data.mode === "plain";
+  const system = plain ? "B" : "A";
+  const name = pilot ? `System ${system}` : plain ? "Plain chat" : "table";
+  $("brand-symbol").textContent = pilot ? system : plain ? "⋯" : "t";
+  $("brand-word").textContent = name;
+  $("brand-period").hidden = pilot || plain;
+  $("brand").setAttribute("aria-label", `${name} home`);
+  $("header-description").hidden = pilot || plain;
+  $("app-layout").classList.toggle("plain-mode", plain);
+  $("conversation").setAttribute("role", plain ? "main" : "complementary");
+  $("workspace").hidden = plain;
+  $("chat-eyebrow").hidden = plain || pilot;
+  $("chat-subtitle").hidden = plain || pilot;
+  $("chat-title").textContent = plain
+    ? "How can I help?"
+    : "Let’s make a plan.";
+  $("composer").placeholder = plain
+    ? "Message…"
+    : "Tell me what you have in mind…";
+  $("chat-mode").value = data.mode;
+  $("chat-mode").hidden = pilot && !data.recording.ended;
+  $("chat-mode").disabled = data.busy || app.renewing;
+  $("export").textContent = plain ? "Download chat" : "Download plan";
   $("workspace-title").textContent = pilot
     ? "Your meal plan. Your choices."
     : "Your table. Your way.";
-  document.title = pilot
-    ? "System A — meal planning"
-    : "Table — meal planning, together";
+  document.title = pilot || plain ? name : "Table — meal planning, together";
 }
 function updateComposer() {
   $("character-count").textContent = `${$("composer").value.length} / 4000`;
@@ -168,28 +188,40 @@ function showTab(name, recipeId, record = true) {
   }
 }
 async function downloadRecording() {
+  const generation = app.generation;
+  const filename = app.data.recording.file;
   try {
     const response = await fetch("/api/pilot/log");
     if (!response.ok)
       throw new Error(
         "The recording is not available yet. Wait for the current reply.",
       );
-    const url = URL.createObjectURL(await response.blob()),
+    const content = await response.blob();
+    if (generation !== app.generation) return;
+    const url = URL.createObjectURL(content),
       link = document.createElement("a");
     link.href = url;
-    link.download = app.data.recording.file;
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (error) {
-    showError(error.message);
+    if (generation === app.generation) showError(error.message);
   }
 }
 function renderPilot(data) {
   const recording = data.recording || { enabled: false };
-  $("pilot-panel").hidden = !recording.enabled;
-  $("pilot-panel").replaceChildren();
+  const plain = data.mode === "plain";
+  const system = plain ? "B" : "A";
+  const panel = $("pilot-panel");
+  const destination = plain ? $("plain-pilot-slot") : $("workspace");
+  if (panel.parentElement !== destination) {
+    if (plain) destination.append(panel);
+    else $("demo-guide").after(panel);
+  }
+  panel.hidden = !recording.enabled;
+  panel.replaceChildren();
   $("pilot-toggle").disabled =
     data.busy || (recording.enabled && !recording.ended);
   $("pilot-toggle").textContent = recording.enabled
@@ -197,11 +229,10 @@ function renderPilot(data) {
       ? "New pilot task"
       : "Pilot task active"
     : "Start pilot";
-  $("demo-toggle").hidden = recording.enabled;
+  $("demo-toggle").hidden = recording.enabled || plain;
   if (recording.enabled) {
     $("demo-guide").hidden = true;
-    $("model-label").textContent = "System A · pilot task";
-    const panel = $("pilot-panel");
+    $("model-label").textContent = `System ${system} · pilot task`;
     panel.className = `pilot-panel${recording.failed ? " failed" : ""}`;
     append(
       panel,
@@ -211,13 +242,15 @@ function renderPilot(data) {
         recording.failed
           ? "Recording failed — stop this task"
           : data.pilot_finished
-            ? "Pilot task finished"
+            ? plain
+              ? "Recording ended"
+              : "Pilot task finished"
             : "Pilot recording is on",
       ),
       el(
         "p",
         "",
-        `${recording.participant_id} · ${recording.laptop_id} · System A · Order ${recording.order}`,
+        `${recording.participant_id} · ${recording.laptop_id} · Order ${recording.order}`,
       ),
     );
     if (!data.pilot_finished)
@@ -225,26 +258,32 @@ function renderPilot(data) {
         el(
           "p",
           "",
-          "Messages, tool calls, menus, approvals, and timing are being saved locally. When all four meals are approved, open Shopping list and explicitly finish the task.",
+          plain
+            ? "Type your final acceptance in the conversation, then end recording when you’re done."
+            : "When all four meals are approved, open Shopping list and accept the whole menu.",
         ),
       );
     const finish = button(
-      "Accept whole menu & finish task",
+      plain ? "End recording" : "Accept whole menu & finish task",
       async () => {
+        const generation = app.generation;
         try {
-          apply(
-            await api("/api/pilot/finish", {
-              accept_menu: true,
-              revision: app.data.plan.revision,
-            }),
-          );
+          const result = plain
+            ? await api("/api/pilot/end", {})
+            : await api("/api/pilot/finish", {
+                accept_menu: true,
+                revision: data.plan.revision,
+              });
+          if (generation === app.generation) apply(result);
         } catch (error) {
-          showError(error.message);
+          if (generation === app.generation) showError(error.message);
         }
       },
       "button primary",
     );
-    finish.disabled = !data.pilot_can_finish;
+    finish.disabled = plain
+      ? data.busy || recording.ended || recording.failed
+      : !data.pilot_can_finish;
     append(panel, finish, button("Download recording", downloadRecording));
   } else if (app.providerLabel)
     $("model-label").textContent = app.providerLabel;
@@ -261,8 +300,10 @@ function renderChat(messages) {
         message.role === "user"
           ? "YOU"
           : app.data?.recording?.enabled
-            ? "SYSTEM A"
-            : "TABLE PLANNER",
+            ? `SYSTEM ${app.data.recording.condition}`
+            : app.data?.mode === "plain"
+              ? "ASSISTANT"
+              : "TABLE PLANNER",
       ),
       el("div", "message-body", message.brief),
     );
@@ -820,38 +861,43 @@ function renderShopping(plan) {
 function apply(data) {
   app.data = data;
   renderIdentity(data);
-  renderPilot(data);
   const signature = JSON.stringify({
+    mode: data.mode,
     messages: data.messages,
     plan: data.plan,
     busy: data.busy,
     error: data.error,
     recording: data.recording,
     finished: data.pilot_finished,
+    canFinish: data.pilot_can_finish,
     shopping: data.shopping_seen,
   });
   if (signature !== app.signature) {
     app.signature = signature;
+    renderPilot(data);
     renderChat(data.messages);
-    renderPreferences(data.plan);
-    renderCheckpoint(data.plan);
-    renderMeals(data.plan);
-    renderRecipes(data.plan);
-    renderShopping(data.plan);
-    const approved = data.plan.meals.filter((m) => m.approved).length;
-    $("approval-status").textContent = data.plan.slots.length
-      ? `${approved} / ${data.plan.slots.length} approved`
-      : "Nothing planned yet";
-    $("meal-count").textContent = data.plan.meals.length;
-    $("suggestions").hidden = data.messages.length > 1;
-    $("export").disabled = !data.plan.meals.length || data.busy;
-    const phase = data.plan.complete ? 2 : data.plan.summary_approved ? 1 : 0;
-    ["collect", "plan", "complete"].forEach((key, index) => {
-      const node = $(`progress-${key}`);
-      node.classList.toggle("current", index === phase);
-      node.classList.toggle("done", index < phase);
-    });
-    $("composer").disabled = data.busy;
+    const plan = data.plan;
+    if (plan) {
+      renderPreferences(plan);
+      renderCheckpoint(plan);
+      renderMeals(plan);
+      renderRecipes(plan);
+      renderShopping(plan);
+      const approved = plan.meals.filter((m) => m.approved).length;
+      $("approval-status").textContent = plan.slots.length
+        ? `${approved} / ${plan.slots.length} approved`
+        : "Nothing planned yet";
+      $("meal-count").textContent = plan.meals.length;
+      const phase = plan.complete ? 2 : plan.summary_approved ? 1 : 0;
+      ["collect", "plan", "complete"].forEach((key, index) => {
+        const node = $(`progress-${key}`);
+        node.classList.toggle("current", index === phase);
+        node.classList.toggle("done", index < phase);
+      });
+    }
+    $("suggestions").hidden = !plan || data.messages.length > 1;
+    $("export").disabled =
+      data.busy || !(plan ? plan.meals.length : data.messages.length);
     document
       .querySelectorAll(".demo-step button")
       .forEach((b) => (b.disabled = data.busy));
@@ -862,8 +908,8 @@ function apply(data) {
   $("working").hidden = !data.busy;
   $("working-text").textContent =
     app.busySince && Date.now() - app.busySince > 30000
-      ? "Still working. Model and recipe requests can take a little longer."
-      : "The planner is working…";
+      ? "Still waiting for a reply…"
+      : "Working on a reply…";
   updateComposer();
 }
 async function refresh() {
@@ -878,22 +924,31 @@ async function refresh() {
       );
   }
 }
-async function reset() {
+function replaceSession(data) {
   app.generation++;
   app.signature = "";
   app.chatCount = 0;
   app.checked.clear();
   app.busySince = 0;
-  app.data = null;
+  $("composer").value = "";
+  apply(data);
+  showTab("menu", null, false);
+  $("preferences-details").open = false;
+}
+async function reset(mode) {
+  if (!app.data || app.renewing) return;
+  app.generation++;
+  app.renewing = true;
+  $("chat-mode").disabled = true;
   updateComposer();
   try {
-    apply(await api("/api/reset", {}));
-    $("composer").value = "";
-    showTab("menu");
-    $("preferences-details").open = false;
-    updateComposer();
+    replaceSession(await api("/api/reset", mode ? { mode } : {}));
   } catch (error) {
     showError(error.message);
+  } finally {
+    app.renewing = false;
+    renderIdentity(app.data);
+    updateComposer();
   }
 }
 function renderDemo(steps) {
@@ -964,15 +1019,37 @@ $("privacy-toggle").addEventListener("click", () =>
   $("privacy-dialog").showModal(),
 );
 $("privacy-close").addEventListener("click", () => $("privacy-dialog").close());
-$("new-session").addEventListener("click", () => $("reset-dialog").showModal());
+function confirmReset(mode = null) {
+  app.nextMode = mode;
+  $("reset-heading").textContent = mode
+    ? "Switch chat modes?"
+    : "Start a fresh session?";
+  $("reset-description").textContent = mode
+    ? "This starts a fresh conversation in the selected mode. Download your current chat or plan first if you need it."
+    : "This clears the current conversation and plan. Saved pilot recordings stay on disk.";
+  $("reset-confirm").textContent = mode ? "Switch mode" : "Start new session";
+  $("reset-dialog").showModal();
+}
+$("chat-mode").addEventListener("change", (event) => {
+  const mode = event.target.value;
+  event.target.value = app.data.mode;
+  const hasMessages = app.data.messages.length > (app.data.plan ? 1 : 0);
+  if (hasMessages || $("composer").value.trim()) confirmReset(mode);
+  else reset(mode);
+});
+$("new-session").addEventListener("click", () => confirmReset());
 $("reset-cancel").addEventListener("click", () => $("reset-dialog").close());
 $("reset-confirm").addEventListener("click", () => {
   $("reset-dialog").close();
-  reset();
+  reset(app.nextMode);
 });
 $("pilot-toggle").addEventListener("click", () => {
   $("pilot-error").hidden = true;
   $("pilot-consent").checked = false;
+  $("pilot-description").textContent =
+    app.data?.mode === "plain"
+      ? "This starts a fresh System B chat and records messages and timing locally. Use an anonymous participant code."
+      : "This starts a fresh System A task and records messages, tools, menu versions, approvals, and timing locally. Use an anonymous participant code.";
   $("pilot-dialog").showModal();
 });
 $("pilot-cancel").addEventListener("click", () => $("pilot-dialog").close());
@@ -985,16 +1062,8 @@ $("pilot-form").addEventListener("submit", async (event) => {
       order: $("pilot-order").value,
       consent: $("pilot-consent").checked,
     });
-    app.generation++;
-    app.signature = "";
-    app.chatCount = 0;
-    app.checked.clear();
-    app.busySince = 0;
-    apply(data);
-    $("composer").value = "";
+    replaceSession(data);
     $("pilot-dialog").close();
-    showTab("menu", null, false);
-    updateComposer();
   } catch (error) {
     $("pilot-error").textContent = error.message;
     $("pilot-error").hidden = false;
@@ -1011,20 +1080,24 @@ $("demo-toggle").addEventListener("click", () => {
 });
 $("demo-start").addEventListener("click", startTimer);
 $("export").addEventListener("click", async () => {
+  const generation = app.generation;
+  const filename =
+    app.data.mode === "plain" ? "plain-chat.txt" : "table-meal-plan.txt";
   try {
     const response = await fetch("/api/export");
-    if (!response.ok)
-      throw new Error("Wait for the reply before downloading the plan.");
-    const url = URL.createObjectURL(await response.blob()),
+    if (!response.ok) throw new Error("Wait for the reply before downloading.");
+    const content = await response.blob();
+    if (generation !== app.generation) return;
+    const url = URL.createObjectURL(content),
       link = document.createElement("a");
     link.href = url;
-    link.download = "table-meal-plan.txt";
+    link.download = filename;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   } catch (error) {
-    showError(error.message);
+    if (generation === app.generation) showError(error.message);
   }
 });
 (async () => {

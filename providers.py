@@ -1,4 +1,4 @@
-"""Small model adapters sharing one structured application action contract."""
+"""Model adapters for planner actions and plain conversation."""
 
 from __future__ import annotations
 
@@ -31,6 +31,8 @@ class Provider(Protocol):
     name: str
 
     def complete(self, messages: list[dict[str, str]]) -> Response: ...
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str: ...
 
 
 def parse_response(text: str) -> Response:
@@ -119,6 +121,12 @@ class OpenRouterProvider:
                 },
             },
         }
+        return parse_response(self._content(body))
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str:
+        return self._content({"model": self.model, "messages": messages})
+
+    def _content(self, body: dict) -> str:
         try:
             if self.client is None:
                 with httpx.Client(timeout=self.timeout) as client:
@@ -149,14 +157,17 @@ class OpenRouterProvider:
             data = response.json()
             if "error" in data:
                 raise safe_failure(str(data["error"]), "OpenRouter", secret=self.key)
-            content = data["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
+            message = data["choices"][0]["message"]
+            if message.get("tool_calls") or message.get("function_call"):
+                raise ProviderError("OpenRouter attempted an unsupported tool call.")
+            content = message["content"]
+            if not isinstance(content, str) or not content.strip():
                 raise ValueError("Missing content")
-        except (ValueError, KeyError, TypeError, IndexError):
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise ProviderError(
                 "OpenRouter returned a malformed response. Please try again."
             ) from None
-        return parse_response(content)
+        return content
 
 
 def codex_command() -> list[str]:
@@ -235,14 +246,26 @@ class CodexProvider:
             raise ProviderError("Codex login method is unrecognized. Check `codex login status`.")
 
     def complete(self, messages: list[dict[str, str]]) -> Response:
-        # A new isolated directory and ephemeral thread for EVERY completion. The planner
-        # supplies all context; no coding thread, project config, or prior meal run is loaded.
+        output = self._execute(
+            json.dumps(messages[1:], ensure_ascii=False), messages[0]["content"], structured=True
+        )
+        return parse_codex_events(output)
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str:
+        transcript = "\n\n".join(f"{m['role'].capitalize()}:\n{m['content']}" for m in messages)
+        output = self._execute(
+            transcript,
+            "You are a plain chat assistant. Use the conversation to answer the last user message.",
+            structured=False,
+        )
+        return parse_codex_text(output)
+
+    def _execute(self, prompt: str, instruction_text: str, *, structured: bool) -> str:
+        # Each request uses a fresh isolated directory and ephemeral thread.
         with tempfile.TemporaryDirectory(prefix="nutrition-model-") as directory:
             root = Path(directory)
-            schema = root / "response.schema.json"
             instructions = root / "instructions.txt"
-            schema.write_text(json.dumps(Response.model_json_schema()), encoding="utf-8")
-            instructions.write_text(messages[0]["content"], encoding="utf-8")
+            instructions.write_text(instruction_text, encoding="utf-8")
             args = self.command + [
                 "exec",
                 "--ignore-user-config",
@@ -256,8 +279,6 @@ class CodexProvider:
                 "--json",
                 "--color",
                 "never",
-                "--output-schema",
-                str(schema),
                 "-c",
                 'approval_policy="never"',
                 "-c",
@@ -265,6 +286,10 @@ class CodexProvider:
                 "-c",
                 "model_instructions_file=" + json.dumps(str(instructions)),
             ]
+            if structured:
+                schema = root / "response.schema.json"
+                schema.write_text(json.dumps(Response.model_json_schema()), encoding="utf-8")
+                args += ["--output-schema", str(schema)]
             for feature in (
                 "shell_tool",
                 "apps",
@@ -293,7 +318,7 @@ class CodexProvider:
             try:
                 result = self.runner(
                     args,
-                    input=json.dumps(messages[1:], ensure_ascii=False),
+                    input=prompt,
                     cwd=directory,
                     capture_output=True,
                     text=True,
@@ -311,10 +336,14 @@ class CodexProvider:
                 ) from None
             if result.returncode:
                 raise safe_failure(result.stderr + result.stdout, "Codex", result.returncode)
-            return parse_codex_events(result.stdout)
+            return result.stdout
 
 
 def parse_codex_events(output: str) -> Response:
+    return parse_response(parse_codex_text(output))
+
+
+def parse_codex_text(output: str) -> str:
     final = None
     completed = False
     try:
@@ -329,21 +358,22 @@ def parse_codex_events(output: str) -> Response:
                 "command_execution",
                 "file_change",
                 "mcp_tool_call",
+                "dynamic_tool_call",
                 "web_search",
             ):
                 raise ProviderError(
-                    "Codex attempted an unsupported runtime tool. No planner action was applied."
+                    "Codex attempted an unsupported runtime tool. Please try again."
                 )
             if event.get("type") == "item.completed" and item.get("type") == "agent_message":
                 final = item.get("text")
             if event.get("type") == "turn.completed":
                 completed = True
-        if not final or not completed:
+        if not isinstance(final, str) or not final.strip() or not completed:
             raise ValueError("Missing completed response")
-        return parse_response(final)
+        return final
     except (ValueError, TypeError, AttributeError):
         raise ProviderError(
-            "Codex returned malformed/incomplete structured output. Please try again."
+            "Codex returned a malformed or incomplete response. Please try again."
         ) from None
 
 

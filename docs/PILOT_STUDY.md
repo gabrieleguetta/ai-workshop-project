@@ -59,9 +59,12 @@ records are separately marked. Do not include them in participant results.
 
 ## System B and observation records
 
-Follow Gabriele's baseline procedure: export the transcript and use a consented screen recording
-for timing. This planner does not implement or log the baseline. Collect the same explicit final
-acceptance and shopping-list outcome for both systems. Use docs/pilot_observations.csv as the
+Choose **Plain chat** in the mode selector before starting a fresh recorded task. It uses the same
+configured model and sends only the conversation to it. Type final whole-menu acceptance in the
+chat after the shopping list is shown, then choose **End recording**. Download the recording for
+timestamps and text, and use the consented screen recording as specified in the study plan.
+The observer confirms the accepted menu and shopping list from the transcript and screen recording.
+Use docs/pilot_observations.csv as the
 blank template; save completed copies under ignored outputs/pilot/, not over the tracked template.
 
 ## What the records can and cannot establish

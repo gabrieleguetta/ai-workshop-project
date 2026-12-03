@@ -9,6 +9,7 @@ from conftest import SuppliedTools, decision, evidence, propose, ready
 
 from agent import Agent
 from providers import ProviderError, Response
+from scripts.summarize_recording import summarize
 from web_app import PlannerServer, planner_view
 
 HEADERS = {"X-Planner-Request": "1"}
@@ -32,11 +33,22 @@ class Model:
         return Response(message="Which days would you like?", action="respond", arguments_json="{}")
 
 
+class TextModel:
+    name = "test plain chat model"
+
+    def __init__(self):
+        self.calls = []
+
+    def complete_text(self, messages):
+        self.calls.append(messages)
+        return "Plain reply\nIngredients are only text in this mode."
+
+
 @contextmanager
-def running(model=None, factory=None):
+def running(model=None, factory=None, plain_provider=None):
     model = model or Model()
     factory = factory or (lambda: Agent(model, SuppliedTools()))
-    server = PlannerServer(("127.0.0.1", 0), factory, model.name)
+    server = PlannerServer(("127.0.0.1", 0), factory, model.name, plain_provider=plain_provider)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", timeout=4) as client:
@@ -321,3 +333,69 @@ def test_recording_folder_failure_keeps_the_current_session_visible(tmp_path):
         assert response.status_code == 507
         current = client.get("/api/state").json()
         assert not current["recording"]["enabled"] and len(current["messages"]) == 1
+
+
+def test_switching_modes_starts_a_new_chat_and_sends_only_plain_history():
+    plain = TextModel()
+    with running(plain_provider=plain) as (_, client, planner):
+        client.get("/api/state").raise_for_status()
+        post(client, "A private planner preference").raise_for_status()
+        settled(client)
+        switched = client.post("/api/reset", headers=HEADERS, json={"mode": "plain"}).json()
+        assert (
+            switched["mode"] == "plain" and switched["plan"] is None and switched["messages"] == []
+        )
+
+        post(client, "Hello from my plain chat").raise_for_status()
+        first = settled(client)
+        assert first["messages"][-1]["text"] == first["messages"][-1]["brief"]
+        post(client, "What did I just say?", request_id="follow-up").raise_for_status()
+        settled(client)
+        assert plain.calls == [
+            [{"role": "user", "content": "Hello from my plain chat"}],
+            [
+                {"role": "user", "content": "Hello from my plain chat"},
+                {"role": "assistant", "content": first["messages"][-1]["text"]},
+                {"role": "user", "content": "What did I just say?"},
+            ],
+        ]
+        assert planner.calls == 1
+        assert client.get("/api/export").text.startswith("User:\nHello from my plain chat")
+        assert (
+            client.post("/api/view", headers=HEADERS, json={"view": "shopping"}).status_code == 409
+        )
+        reset = client.post("/api/reset", headers=HEADERS, json={}).json()
+        assert reset["mode"] == "plain" and not reset["messages"]
+        back = client.post("/api/reset", headers=HEADERS, json={"mode": "planner"}).json()
+        assert back["mode"] == "planner" and len(back["messages"]) == 1
+
+
+def test_plain_pilot_recording_requires_consent_and_leaves_outcome_for_review(tmp_path):
+    with running(plain_provider=TextModel()) as (server, client, _):
+        client.post("/api/reset", headers=HEADERS, json={"mode": "plain"}).raise_for_status()
+        assert start_pilot(server, client, tmp_path, consent=False).status_code == 400
+        start = start_pilot(server, client, tmp_path, participant="P00", order="B-A").json()
+        assert start["recording"]["condition"] == "B" and not start["messages"]
+        post(client, "Plan four meals for two adults.").raise_for_status()
+        settled(client)
+        assert (
+            client.post("/api/reset", headers=HEADERS, json={"mode": "planner"}).status_code == 409
+        )
+        assert (
+            client.post(
+                "/api/pilot/finish", headers=HEADERS, json={"accept_menu": True}
+            ).status_code
+            == 409
+        )
+        end = client.post("/api/pilot/end", headers=HEADERS, json={}).json()
+        assert end["recording"]["ended"] and end["pilot_finished"]
+        assert post(client, "Later message", request_id="later").status_code == 409
+        path = tmp_path / start["recording"]["file"]
+        data = summarize(path)
+        assert data["recording_complete"] and data["condition"] == "B" and data["order"] == "B-A"
+        assert data["explicit_acceptance"] is None and data["success_within_15_minutes"] is None
+        assert data["user_turns_to_accept_or_end"] == 1 and data["model_calls"] == 1
+        assert (
+            data["logical_tool_calls"] == data["menu_snapshots"] == data["accepted_decisions"] == 0
+        )
+        assert client.get("/api/pilot/log").content == path.read_bytes()

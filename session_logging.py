@@ -105,6 +105,8 @@ class SessionLog:
         order: str = "A-B",
         purpose: str = "pilot",
         code: Optional[dict] = None,
+        *,
+        condition: str = "A",
     ):
         if not PARTICIPANT.fullmatch(participant_id) or not LAPTOP.fullmatch(laptop_id):
             raise ValueError("Use anonymous codes such as P01 and L01.")
@@ -112,6 +114,8 @@ class SessionLog:
             raise ValueError("Study order must be A-B or B-A.")
         if purpose not in ("pilot", "validation", "preflight"):
             raise ValueError("Unknown recording purpose.")
+        if condition not in ("A", "B"):
+            raise ValueError("Study condition must be A or B.")
         if participant_id == "P00" and purpose == "pilot":
             purpose = "validation"
         self.session_id = uuid.uuid4().hex
@@ -119,6 +123,7 @@ class SessionLog:
         self.laptop_id = laptop_id
         self.order = order
         self.purpose = purpose
+        self.condition = condition
         self.secrets = secrets
         self.sequence = 0
         self.lock = threading.RLock()
@@ -142,7 +147,7 @@ class SessionLog:
                     "participant_id": participant_id,
                     "laptop_id": laptop_id,
                     "interface": interface,
-                    "condition": "A",
+                    "condition": self.condition,
                     "order": order,
                     "provider": provider,
                     "model": model,
@@ -233,6 +238,7 @@ class SessionLog:
             "laptop_id": self.laptop_id,
             "order": self.order,
             "purpose": self.purpose,
+            "condition": self.condition,
             "session_id": self.session_id,
             "file": self.path.name,
             "failed": self.failed,

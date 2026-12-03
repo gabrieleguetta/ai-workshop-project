@@ -24,6 +24,9 @@ they do not bypass the approval rules. No extra UI dependencies are required.
 The server binds only to this computer. It reuses the configured provider's sign-in; model
 inference and recipe searches still require Internet access. Each browser session is isolated
 and kept in server memory. **New session** clears that working conversation and plan.
+Choose **Plain chat** to start a fresh conversation with the same model and text replies.
+Plain chat sends conversation history without planner actions or recipe tools and offers a chat
+download. In a recorded pilot it is System B, while Planner is System A.
 Normal sessions are not recorded. **Start pilot** starts a fresh task after signed consent is
 confirmed and saves timestamped JSONL messages, logical tool calls, approvals, menu versions,
 and timings under ignored `outputs/sessions/`. Recordings survive reset and never restore state.
