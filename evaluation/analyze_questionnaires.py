@@ -120,7 +120,9 @@ def table(df: pd.DataFrame) -> str:
 
 def analyze(pre_csv: Path, post_csv: Path, pair_csv: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    pre, post, pair = (pd.read_csv(p, dtype=str) for p in (pre_csv, post_csv, pair_csv))
+    # Sheets exports are sometimes .xlsx saved under a .csv name: sniff the zip header.
+    read = lambda p: (pd.read_excel if open(p, "rb").read(2) == b"PK" else pd.read_csv)(p, dtype=str)
+    pre, post, pair = (read(p) for p in (pre_csv, post_csv, pair_csv))
     pre = pre[~ids(pre).duplicated(keep="last")]  # a resubmission replaces the first
     md: list[str] = ["# Questionnaire results\n\n"]
 
