@@ -12,3 +12,5 @@ outputs/
 htmlcov/
 dist/
 *.egg-info/
+/evaluation/data
+/evaluation/results
