@@ -36,7 +36,7 @@ QUICK_STEPS = [
 ]
 
 
-def run(base_url: str, quick: bool = False, recording: bool = False) -> dict:
+def run(base_url: str, quick: bool = False) -> dict:
     started = time.monotonic()
     timings = []
     with httpx.Client(base_url=base_url, timeout=10) as client:
@@ -45,15 +45,7 @@ def run(base_url: str, quick: bool = False, recording: bool = False) -> dict:
         health = client.get("/api/health").json()
         steps = QUICK_STEPS if quick else client.get("/api/demo").json()["steps"]
         state = client.get("/api/state").json()
-        if recording:
-            started_pilot = client.post(
-                "/api/pilot/start",
-                headers=HEADERS,
-                json={"participant_id": "P00", "consent": True, "order": "A-B"},
-            )
-            started_pilot.raise_for_status()
-            state = started_pilot.json()
-            assert state["recording"]["enabled"]
+        assert state["recording"]["enabled"] and state["recording"]["purpose"] == "session"
         assert not state["plan"]["meals"] and len(state["messages"]) == 1
         before_edit = {}
         for index, step in enumerate(steps):
@@ -101,29 +93,16 @@ def run(base_url: str, quick: bool = False, recording: bool = False) -> dict:
         )
         exported = client.get("/api/export")
         assert exported.status_code == 200 and "Shopping list" in exported.text
-        recording_file = None
-        if recording:
-            client.post("/api/view", headers=HEADERS, json={"view": "shopping"}).raise_for_status()
-            if not quick:
-                finished = client.post(
-                    "/api/pilot/finish",
-                    headers=HEADERS,
-                    json={"accept_menu": True, "revision": state["plan"]["revision"]},
-                )
-                finished.raise_for_status()
-                assert finished.json()["pilot_finished"]
-            download = client.get("/api/pilot/log")
-            download.raise_for_status()
-            records = [json.loads(line) for line in download.text.splitlines()]
-            assert [e["sequence"] for e in records] == list(range(1, len(records) + 1))
-            assert all(e["timestamp"].endswith("Z") for e in records)
-            assert any(e["event"] == "approval" for e in records)
-            assert any(e["event"] == "menu_version" for e in records)
-            assert any(e["event"] == "tool_call" for e in records)
-            assert any(e["event"] == "turn_finished" for e in records)
-            assert len([e for e in records if e["event"] == "task_accepted"]) == (0 if quick else 1)
-            recording_file = state["recording"]["file"]
-        reset = client.post("/api/reset", headers=HEADERS, json={}).json()
+        client.post("/api/view", headers=HEADERS, json={"view": "shopping"}).raise_for_status()
+        download = client.get("/api/recording").raise_for_status()
+        records = [json.loads(line) for line in download.text.splitlines()]
+        assert [e["sequence"] for e in records] == list(range(1, len(records) + 1))
+        assert all(e["timestamp"].endswith("Z") for e in records)
+        observed = {e["event"] for e in records}
+        assert {"approval", "menu_version", "tool_call", "turn_finished", "view_opened"} <= observed
+        recording_file = state["recording"]["file"]
+        reset = client.post("/api/reset", headers=HEADERS, json={}).raise_for_status().json()
+        assert reset["recording"]["file"] != recording_file
         assert not reset["plan"]["meals"] and len(reset["messages"]) == 1
     result = {
         "recorded_at": datetime.now().isoformat(timespec="seconds"),
@@ -131,7 +110,7 @@ def run(base_url: str, quick: bool = False, recording: bool = False) -> dict:
         "scenario": "four-message manual check" if quick else "six-message demo",
         "elapsed_seconds": round(time.monotonic() - started, 2),
         "passed": True,
-        "recording_validated": recording,
+        "recording_validated": True,
         "recording_file": recording_file,
         "checks": [
             "requirement confirmation",
@@ -155,10 +134,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8877")
     parser.add_argument("--quick", action="store_true", help="Run the four-message manual scenario")
-    parser.add_argument(
-        "--recording", action="store_true", help="Validate an opt-in P00 recording too"
-    )
     args = parser.parse_args()
-    result = run(args.url, args.quick, args.recording)
+    result = run(args.url, args.quick)
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["fits_target"] else 1)

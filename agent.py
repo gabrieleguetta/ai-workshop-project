@@ -91,10 +91,11 @@ then propose for that grant. Preserve all unaffected meals/approvals. A change o
 recipe invalidates previous replacement authority. Do not reinterpret a yes as unrelated edits.
 
 The state has separate draft/approved versions, technical checks, pending decisions, and history.
-Never promise verified allergy package safety from generic ingredients. Unknown times, recipes,
+Never promise verified allergy package safety from generic ingredients. Treat the app's model_estimate
+fields as approximate display values. They do not verify constraints or targets. Unknown times, recipes,
 nutrition or prices get short user-friendly pending messages. Do not expose schemas, classes,
 stack traces or internal errors. Never retry a disconnected tool or ask the user to connect it.
-Planning state is never restored from past sessions. In opt-in pilot mode, the application records
+Planning state is never restored from past sessions. In the web app, every session records
 messages and state changes for evaluation; never promise that recording is disabled. At completion Python renders the
 latest menu, recipes, and consolidated shopping list from the SAME state. Missing quantities
 make the list partial. No purchasing, deliveries, medical coaching or inventory features.
@@ -110,9 +111,18 @@ is needed. Do not repeat unchanged requirements or summary actions.
 
 
 class Agent:
-    def __init__(self, provider: Provider, tools: MealTools, max_actions: int = 8):
+    def __init__(
+        self,
+        provider: Provider,
+        tools: MealTools,
+        max_actions: int = 8,
+        *,
+        estimate_recipe_gaps: bool = False,
+    ):
         self.provider = provider
-        self.manager = StateManager(tools)
+        self.manager = StateManager(
+            tools, estimate_provider=provider if estimate_recipe_gaps else None
+        )
         self.max_actions = max_actions
         self.history: list[dict[str, str]] = []
         self.recorder: Optional[SessionLog] = None

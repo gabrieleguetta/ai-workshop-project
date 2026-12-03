@@ -96,23 +96,28 @@ class SessionLog:
     def __init__(
         self,
         directory: Path,
-        participant_id: str,
+        participant_id: Optional[str],
         laptop_id: str,
         interface: str,
         provider: str,
         model: str = "",
         secrets: tuple[str, ...] = (),
-        order: str = "A-B",
+        order: Optional[str] = "A-B",
         purpose: str = "pilot",
         code: Optional[dict] = None,
         *,
         condition: str = "A",
     ):
-        if not PARTICIPANT.fullmatch(participant_id) or not LAPTOP.fullmatch(laptop_id):
+        valid_participant = (
+            participant_id is None
+            and purpose == "session"
+            or (participant_id is not None and PARTICIPANT.fullmatch(participant_id))
+        )
+        if not valid_participant or not LAPTOP.fullmatch(laptop_id):
             raise ValueError("Use anonymous codes such as P01 and L01.")
-        if order not in PILOT_ORDERS:
+        if order not in PILOT_ORDERS and not (purpose == "session" and order is None):
             raise ValueError("Study order must be A-B or B-A.")
-        if purpose not in ("pilot", "validation", "preflight"):
+        if purpose not in ("pilot", "validation", "preflight", "session"):
             raise ValueError("Unknown recording purpose.")
         if condition not in ("A", "B"):
             raise ValueError("Study condition must be A or B.")
@@ -131,14 +136,14 @@ class SessionLog:
         self.failed = False
         self.path = directory / (
             datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-            + f"_{participant_id}_{self.session_id[:12]}.jsonl"
+            + f"_{participant_id or 'session'}_{self.session_id[:12]}.jsonl"
         )
         try:
             directory.mkdir(parents=True, exist_ok=True)
             self.file = self.path.open("x", encoding="utf-8", newline="\n")
         except OSError:
             raise RecordingError(
-                "Cannot create the pilot recording. Check the log folder permissions."
+                "Cannot create the session recording. Check the log folder permissions."
             ) from None
         try:
             self.record(
@@ -174,12 +179,10 @@ class SessionLog:
     def ensure_open(self) -> None:
         if self.failed:
             raise RecordingError(
-                "Pilot recording failed. Stop this task and start a new recorded session after checking disk access."
+                "Session recording failed. Check disk access before starting a new conversation."
             )
         if self.closed:
-            raise RecordingError(
-                "This pilot recording has ended. Start a new session before continuing."
-            )
+            raise RecordingError("This recording has ended. Start a new session before continuing.")
 
     def record(self, event: str, data: dict) -> None:
         self.record_many([(event, data)])
@@ -212,7 +215,7 @@ class SessionLog:
             except (OSError, TypeError, ValueError):
                 self.failed = True
                 raise RecordingError(
-                    "Pilot recording failed. Stop this task; the recording may be incomplete."
+                    "Session recording failed. The recording may be incomplete."
                 ) from None
 
     def close(self, reason: str = "closed") -> None:
@@ -228,7 +231,7 @@ class SessionLog:
                 except OSError:
                     self.failed = True
                     raise RecordingError(
-                        "Pilot recording could not be closed safely. It may be incomplete."
+                        "The recording could not be closed safely. It may be incomplete."
                     ) from None
 
     def status(self) -> dict:

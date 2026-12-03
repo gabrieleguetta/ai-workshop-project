@@ -25,7 +25,7 @@ def summarize(path: Path) -> dict:
     if any(event.get("session_id") != session_id for event in records):
         raise ValueError("The recording mixes multiple sessions.")
     metadata = records[0]["data"]
-    baseline = metadata.get("condition") == "B"
+    manual_outcome = metadata.get("condition") == "B" or metadata.get("purpose") == "session"
     acceptance = next((e for e in records if e["event"] == "task_accepted"), None)
     durations = [
         float(e["data"]["duration_seconds"]) for e in records if e["event"] == "turn_finished"
@@ -52,10 +52,10 @@ def summarize(path: Path) -> dict:
         "code": metadata.get("code"),
         "recording_complete": complete,
         "event_count": len(records),
-        "success_within_15_minutes": None if baseline else success,
-        "explicit_acceptance": None if baseline else acceptance is not None,
+        "success_within_15_minutes": None if manual_outcome else success,
+        "explicit_acceptance": None if manual_outcome else acceptance is not None,
         "task_duration_seconds_capped": None
-        if baseline
+        if manual_outcome
         else (min(accepted["duration_seconds"], 900) if acceptance else 900),
         "user_turns_to_accept_or_end": sum(
             e["event"] == "message" and e["data"]["role"] == "user" and e["sequence"] < cutoff
@@ -70,7 +70,7 @@ def summarize(path: Path) -> dict:
         if ordered
         else None,
         "labeling_required": [
-            *(["baseline acceptance, shopping-list evidence, and task timing"] if baseline else []),
+            *(["acceptance, shopping-list evidence, and task timing"] if manual_outcome else []),
             "constraint violations",
             "target violations across both systems",
             "correction uptake",

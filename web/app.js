@@ -83,28 +83,22 @@ function showError(message) {
 }
 function blocked() {
   return (
-    !app.data ||
-    app.renewing ||
-    app.data.busy ||
-    app.data.pilot_finished ||
-    app.data.recording?.failed
+    !app.data || app.renewing || app.data.busy || app.data.recording?.failed
   );
 }
 function renderIdentity(data) {
-  const pilot = Boolean(data.recording?.enabled);
   const plain = data.mode === "plain";
-  const system = plain ? "B" : "A";
-  const name = pilot ? `System ${system}` : plain ? "Plain chat" : "table";
-  $("brand-symbol").textContent = pilot ? system : plain ? "⋯" : "t";
+  const name = plain ? "Plain chat" : "table";
+  $("brand-symbol").textContent = plain ? "⋯" : "t";
   $("brand-word").textContent = name;
-  $("brand-period").hidden = pilot || plain;
+  $("brand-period").hidden = plain;
   $("brand").setAttribute("aria-label", `${name} home`);
-  $("header-description").hidden = pilot || plain;
+  $("header-description").hidden = plain;
   $("app-layout").classList.toggle("plain-mode", plain);
   $("conversation").setAttribute("role", plain ? "main" : "complementary");
   $("workspace").hidden = plain;
-  $("chat-eyebrow").hidden = plain || pilot;
-  $("chat-subtitle").hidden = plain || pilot;
+  $("chat-eyebrow").hidden = plain;
+  $("chat-subtitle").hidden = plain;
   $("chat-title").textContent = plain
     ? "How can I help?"
     : "Let’s make a plan.";
@@ -112,13 +106,12 @@ function renderIdentity(data) {
     ? "Message…"
     : "Tell me what you have in mind…";
   $("chat-mode").value = data.mode;
-  $("chat-mode").hidden = pilot && !data.recording.ended;
   $("chat-mode").disabled = data.busy || app.renewing;
   $("export").textContent = plain ? "Download chat" : "Download plan";
-  $("workspace-title").textContent = pilot
-    ? "Your meal plan. Your choices."
-    : "Your table. Your way.";
-  document.title = pilot || plain ? name : "Table — meal planning, together";
+  $("demo-toggle").hidden = plain;
+  $("download-recording").disabled =
+    data.busy || app.renewing || !data.recording?.enabled;
+  document.title = plain ? name : "Table — meal planning, together";
 }
 function updateComposer() {
   $("character-count").textContent = `${$("composer").value.length} / 4000`;
@@ -191,7 +184,7 @@ async function downloadRecording() {
   const generation = app.generation;
   const filename = app.data.recording.file;
   try {
-    const response = await fetch("/api/pilot/log");
+    const response = await fetch("/api/recording");
     if (!response.ok)
       throw new Error(
         "The recording is not available yet. Wait for the current reply.",
@@ -210,84 +203,6 @@ async function downloadRecording() {
     if (generation === app.generation) showError(error.message);
   }
 }
-function renderPilot(data) {
-  const recording = data.recording || { enabled: false };
-  const plain = data.mode === "plain";
-  const system = plain ? "B" : "A";
-  const panel = $("pilot-panel");
-  const destination = plain ? $("plain-pilot-slot") : $("workspace");
-  if (panel.parentElement !== destination) {
-    if (plain) destination.append(panel);
-    else $("demo-guide").after(panel);
-  }
-  panel.hidden = !recording.enabled;
-  panel.replaceChildren();
-  $("pilot-toggle").disabled =
-    data.busy || (recording.enabled && !recording.ended);
-  $("pilot-toggle").textContent = recording.enabled
-    ? recording.ended
-      ? "New pilot task"
-      : "Pilot task active"
-    : "Start pilot";
-  $("demo-toggle").hidden = recording.enabled || plain;
-  if (recording.enabled) {
-    $("demo-guide").hidden = true;
-    $("model-label").textContent = `System ${system} · pilot task`;
-    panel.className = `pilot-panel${recording.failed ? " failed" : ""}`;
-    append(
-      panel,
-      el(
-        "h3",
-        "",
-        recording.failed
-          ? "Recording failed — stop this task"
-          : data.pilot_finished
-            ? plain
-              ? "Recording ended"
-              : "Pilot task finished"
-            : "Pilot recording is on",
-      ),
-      el(
-        "p",
-        "",
-        `${recording.participant_id} · ${recording.laptop_id} · Order ${recording.order}`,
-      ),
-    );
-    if (!data.pilot_finished)
-      panel.append(
-        el(
-          "p",
-          "",
-          plain
-            ? "Type your final acceptance in the conversation, then end recording when you’re done."
-            : "When all four meals are approved, open Shopping list and accept the whole menu.",
-        ),
-      );
-    const finish = button(
-      plain ? "End recording" : "Accept whole menu & finish task",
-      async () => {
-        const generation = app.generation;
-        try {
-          const result = plain
-            ? await api("/api/pilot/end", {})
-            : await api("/api/pilot/finish", {
-                accept_menu: true,
-                revision: data.plan.revision,
-              });
-          if (generation === app.generation) apply(result);
-        } catch (error) {
-          if (generation === app.generation) showError(error.message);
-        }
-      },
-      "button primary",
-    );
-    finish.disabled = plain
-      ? data.busy || recording.ended || recording.failed
-      : !data.pilot_can_finish;
-    append(panel, finish, button("Download recording", downloadRecording));
-  } else if (app.providerLabel)
-    $("model-label").textContent = app.providerLabel;
-}
 function renderChat(messages) {
   const fragment = document.createDocumentFragment();
   messages.forEach((message) => {
@@ -299,11 +214,9 @@ function renderChat(messages) {
         "message-label",
         message.role === "user"
           ? "YOU"
-          : app.data?.recording?.enabled
-            ? `SYSTEM ${app.data.recording.condition}`
-            : app.data?.mode === "plain"
-              ? "ASSISTANT"
-              : "TABLE PLANNER",
+          : app.data?.mode === "plain"
+            ? "ASSISTANT"
+            : "TABLE PLANNER",
       ),
       el("div", "message-body", message.brief),
     );
@@ -513,12 +426,9 @@ function renderCheckpoint(plan) {
       ),
     );
   } else {
-    title = app.data?.pilot_finished
-      ? "Your pilot task is complete"
-      : "Your menu is approved";
-    description = app.data?.pilot_finished
-      ? "Your final menu acceptance has been recorded. You can view and download the plan and recording. Start a new session for another task."
-      : "Explore the recipes and shopping list. You can still ask for changes to individual meals.";
+    title = "Your menu is approved";
+    description =
+      "Explore the recipes and shopping list. You can still ask for changes to individual meals.";
     if (unavailable || conflicts.length)
       node.classList.add(conflicts.length ? "danger" : "warning");
   }
@@ -566,31 +476,53 @@ function mealCard(meal) {
   );
   if (meal.description)
     card.append(el("p", "meal-description", meal.description));
-  const minutes = meal.active_minutes ?? meal.total_minutes;
+  const estimate = meal.model_estimate;
+  const calories =
+    meal.calories_per_person ??
+    (estimate?.total_kcal != null ? estimate.total_kcal / meal.diners : null);
+  const cost = meal.cost ?? estimate?.price?.amount ?? null;
+  const sourceMinutes = meal.active_minutes ?? meal.total_minutes;
+  const minutes =
+    sourceMinutes ??
+    estimate?.active_minutes ??
+    estimate?.total_minutes ??
+    null;
+  const calorieLabel =
+    meal.calories_per_person === null && calories !== null
+      ? "AI estimate"
+      : "estimate";
+  const costLabel =
+    meal.cost === null && cost !== null ? "AI estimate" : "estimate";
+  const timeLabel =
+    sourceMinutes !== null
+      ? meal.active_minutes !== null
+        ? "active time"
+        : "total time"
+      : estimate?.active_minutes != null
+        ? "active time · AI estimate"
+        : "total time · AI estimate";
   append(
     card,
     append(
       el("div", "meal-stats"),
       stat(
         "Calories",
-        meal.calories_per_person === null
-          ? null
-          : `~${number(meal.calories_per_person)} kcal`,
-        "per person · estimate",
+        calories === null ? null : `~${number(calories)} kcal`,
+        `per person · ${calorieLabel}`,
       ),
       stat(
         "Cost",
-        meal.cost === null ? null : money(meal.cost, meal.currency),
-        `all ${meal.diners} servings · estimate`,
+        cost === null
+          ? null
+          : money(cost, meal.currency ?? estimate?.price?.currency),
+        `all ${meal.diners} servings · ${costLabel}`,
       ),
       stat(
         "Prep time",
-        minutes === null ? null : `${number(minutes)} min`,
         minutes === null
-          ? "not supplied by source"
-          : meal.active_minutes !== null
-            ? "active time"
-            : "total time",
+          ? null
+          : `${sourceMinutes === null ? "~" : ""}${number(minutes)} min`,
+        minutes === null ? "not supplied by source" : timeLabel,
       ),
     ),
   );
@@ -603,7 +535,15 @@ function mealCard(meal) {
         conflicts.map((c) => `${c.name}: ${c.detail}`).join(" · "),
       ),
     );
-  else if (meal.calories === null || meal.cost === null)
+  if (estimate)
+    card.append(
+      el(
+        "div",
+        "meal-notice",
+        "AI estimates fill some gaps in the recipe. Budget, time, and calorie checks still use source evidence.",
+      ),
+    );
+  if (calories === null || cost === null)
     card.append(
       el(
         "div",
@@ -623,7 +563,7 @@ function mealCard(meal) {
     el("div", "meal-actions"),
     button("View recipe", () => showTab("recipes", meal.id)),
   );
-  if (!app.data?.pilot_finished && !app.data?.recording?.failed)
+  if (!app.data?.recording?.failed)
     actions.append(
       button(
         "Change meal",
@@ -727,26 +667,29 @@ function renderRecipes(plan) {
       el(
         "p",
         "recipe-meta",
-        `${meal.diners} servings · Quantities scaled from an assumed recipe size of 4 servings. Cooking times are unavailable unless supplied by the source.`,
+        `${meal.diners} servings · Quantities scaled from an assumed recipe size of 4 servings.`,
       ),
       sourceLink(recipe.source),
     );
     const columns = el("div", "recipe-columns"),
       ingredients = append(el("div"), el("h4", "", "Ingredients")),
       list = el("ul", "ingredients");
-    recipe.ingredients.forEach((i) =>
+    recipe.ingredients.forEach((ingredient, index) => {
+      const grams = meal.model_estimate?.ingredient_grams[index];
+      const amount =
+        grams != null
+          ? `~${number(grams, 1)} g · AI estimate`
+          : ingredient.quantity === null
+            ? "Amount unknown"
+            : `${number(ingredient.quantity, 2)} ${ingredient.unit || ""}`;
       list.append(
         append(
           el("li"),
-          el("span", "", i.name),
-          el(
-            "span",
-            "",
-            `${i.quantity === null ? "Amount unknown" : number(i.quantity, 2)} ${i.unit || ""}`,
-          ),
+          el("span", "", ingredient.name),
+          el("span", "", amount),
         ),
-      ),
-    );
+      );
+    });
     ingredients.append(list);
     const method = append(el("div"), el("h4", "", "Method")),
       steps = el("ol", "instructions");
@@ -768,7 +711,7 @@ function renderRecipes(plan) {
       el(
         "li",
         "",
-        "Volume-to-weight conversions and original recipe servings are assumptions. Preparation time is not inferred.",
+        "Volume conversions and original serving counts may be assumptions. AI estimates are shown separately from the source values.",
       ),
     );
     meal.checks
@@ -868,13 +811,9 @@ function apply(data) {
     busy: data.busy,
     error: data.error,
     recording: data.recording,
-    finished: data.pilot_finished,
-    canFinish: data.pilot_can_finish,
-    shopping: data.shopping_seen,
   });
   if (signature !== app.signature) {
     app.signature = signature;
-    renderPilot(data);
     renderChat(data.messages);
     const plan = data.plan;
     if (plan) {
@@ -917,10 +856,12 @@ async function refresh() {
   try {
     const data = await api("/api/state");
     if (generation === app.generation) apply(data);
-  } catch {
+  } catch (error) {
     if (generation === app.generation)
       showError(
-        "The local planner is unavailable. Check that it is running, then refresh the page.",
+        error instanceof TypeError
+          ? "The local planner is unavailable. Check that it is running, then refresh the page."
+          : error.message,
       );
   }
 }
@@ -1026,7 +967,7 @@ function confirmReset(mode = null) {
     : "Start a fresh session?";
   $("reset-description").textContent = mode
     ? "This starts a fresh conversation in the selected mode. Download your current chat or plan first if you need it."
-    : "This clears the current conversation and plan. Saved pilot recordings stay on disk.";
+    : "This clears the current conversation and plan. The recording stays on disk.";
   $("reset-confirm").textContent = mode ? "Switch mode" : "Start new session";
   $("reset-dialog").showModal();
 }
@@ -1043,34 +984,6 @@ $("reset-confirm").addEventListener("click", () => {
   $("reset-dialog").close();
   reset(app.nextMode);
 });
-$("pilot-toggle").addEventListener("click", () => {
-  $("pilot-error").hidden = true;
-  $("pilot-consent").checked = false;
-  $("pilot-description").textContent =
-    app.data?.mode === "plain"
-      ? "This starts a fresh System B chat and records messages and timing locally. Use an anonymous participant code."
-      : "This starts a fresh System A task and records messages, tools, menu versions, approvals, and timing locally. Use an anonymous participant code.";
-  $("pilot-dialog").showModal();
-});
-$("pilot-cancel").addEventListener("click", () => $("pilot-dialog").close());
-$("pilot-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  $("pilot-start").disabled = true;
-  try {
-    const data = await api("/api/pilot/start", {
-      participant_id: $("pilot-participant").value,
-      order: $("pilot-order").value,
-      consent: $("pilot-consent").checked,
-    });
-    replaceSession(data);
-    $("pilot-dialog").close();
-  } catch (error) {
-    $("pilot-error").textContent = error.message;
-    $("pilot-error").hidden = false;
-  } finally {
-    $("pilot-start").disabled = false;
-  }
-});
 $("demo-toggle").addEventListener("click", () => {
   $("demo-guide").hidden = !$("demo-guide").hidden;
   $("demo-toggle").setAttribute(
@@ -1079,6 +992,7 @@ $("demo-toggle").addEventListener("click", () => {
   );
 });
 $("demo-start").addEventListener("click", startTimer);
+$("download-recording").addEventListener("click", downloadRecording);
 $("export").addEventListener("click", async () => {
   const generation = app.generation;
   const filename =
@@ -1106,7 +1020,7 @@ $("export").addEventListener("click", async () => {
   try {
     const health = await api("/api/health");
     app.providerLabel = health.provider.replace(/;.*\)/, ")");
-    if (app.data) renderPilot(app.data);
+    $("model-label").textContent = app.providerLabel;
     $("connection-dot").classList.add("ready");
     renderDemo((await api("/api/demo")).steps);
   } catch {

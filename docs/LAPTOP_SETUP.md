@@ -54,10 +54,10 @@ records are marked as non-participant data. Fix any FAIL before proceeding.
 ```
 
 For OpenRouter use `-Provider openrouter` and the agreed model. Open the displayed localhost
-URL in Chrome. Run the manual check in MANUAL_SMOKE_TEST.md, then a recorded P00 check: start
-pilot mode, inspect the recording notice, confirm preferences, approve four meals, change one
-meal, open the updated shopping list, finish, and download the JSONL. Reset and confirm the
-previous conversation disappears. Check keyboard input, error messages, scrolling and readability.
+URL in Chrome. Run the manual check in MANUAL_SMOKE_TEST.md. For the four-meal check, start a new
+session, confirm preferences, approve four meals, change one meal, open the updated shopping list,
+and download the JSONL. Reset and confirm the previous conversation disappears and its log remains.
+Switch to Plain chat and check that a separate recording starts. Keep validation files out of study results.
 
 Computer-use automation needs the Codex Chrome extension and the Browser connection set up in
 the app's Computer use settings. If automation cannot connect, record browser validation as

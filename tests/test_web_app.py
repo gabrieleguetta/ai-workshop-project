@@ -1,11 +1,14 @@
 """Real local HTTP boundaries with model calls replaced only inside tests."""
 
+import json
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
-from conftest import SuppliedTools, decision, evidence, propose, ready
+from conftest import SuppliedTools, propose, ready
 
 from agent import Agent
 from providers import ProviderError, Response
@@ -48,16 +51,23 @@ class TextModel:
 def running(model=None, factory=None, plain_provider=None):
     model = model or Model()
     factory = factory or (lambda: Agent(model, SuppliedTools()))
-    server = PlannerServer(("127.0.0.1", 0), factory, model.name, plain_provider=plain_provider)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", timeout=4) as client:
-        try:
-            yield server, client, model
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(2)
+    with TemporaryDirectory() as folder:
+        server = PlannerServer(
+            ("127.0.0.1", 0),
+            factory,
+            model.name,
+            log_directory=Path(folder),
+            plain_provider=plain_provider,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", timeout=4) as client:
+            try:
+                yield server, client, model
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(2)
 
 
 def post(client, text="Plan a meal", request_id="message-1", **extra):
@@ -191,148 +201,93 @@ def test_invalid_or_oversized_messages_are_rejected():
 
 
 def test_export_comes_from_current_state_and_omits_the_conversation():
-    def factory():
-        agent = Agent(Model(), SuppliedTools())
-        agent.manager = ready(1, tools=agent.manager.tools)
-        propose(agent.manager)
-        return agent
-
-    with running(factory=factory) as (_, client, _):
-        client.get("/api/state")
+    with running() as (server, client, _):
+        client.get("/api/state").raise_for_status()
+        session = next(iter(server.sessions.values()))
+        session.agent.manager = ready(1, tools=session.agent.manager.tools)
+        propose(session.agent.manager)
         exported = client.get("/api/export")
         assert exported.status_code == 200
         assert "Soup" in exported.text and "Shopping list" in exported.text
         assert "Plan these days" not in exported.text
 
 
-def start_pilot(server, client, tmp_path, participant="P01", **extra):
-    server.log_directory = tmp_path
-    server.recording_purpose = "validation"
-    client.get("/api/state")
-    return client.post(
-        "/api/pilot/start",
-        headers=HEADERS,
-        json={"participant_id": participant, "consent": True, **extra},
-    )
-
-
-def test_pilot_requires_consent_and_anonymous_codes(tmp_path):
-    with running() as (server, client, _):
-        assert start_pilot(server, client, tmp_path, consent=False).status_code == 400
-        assert start_pilot(server, client, tmp_path, participant="Full Name").status_code == 400
-        assert not list(tmp_path.iterdir())
-        response = start_pilot(server, client, tmp_path)
-        assert response.status_code == 200
-        assert response.json()["recording"]["participant_id"] == "P01"
-        assert not response.json()["plan"]["meals"]
-
-
-def test_unfinished_pilot_cannot_be_replaced_without_an_explicit_reset(tmp_path):
-    with running() as (server, client, _):
-        first = start_pilot(server, client, tmp_path).json()["recording"]
-        assert start_pilot(server, client, tmp_path, participant="P02").status_code == 409
-        assert client.get("/api/state").json()["recording"] == first
-        assert len(list(tmp_path.glob("*.jsonl"))) == 1
-        client.post("/api/reset", headers=HEADERS, json={}).raise_for_status()
-        second = start_pilot(server, client, tmp_path, participant="P02")
-        assert second.json()["recording"]["participant_id"] == "P02"
-
-
-def test_recorded_messages_are_not_duplicated_and_reset_closes_the_log(tmp_path):
-    import json
-
+def test_every_fresh_session_is_recorded_and_reset_preserves_its_log():
     with running() as (server, client, model):
-        start_pilot(server, client, tmp_path)
-        post(client, "Hello from P01")
+        first = client.get("/api/state").json()["recording"]
+        assert (
+            first["enabled"] and first["purpose"] == "session" and first["participant_id"] is None
+        )
+        post(client, "My original conversation").raise_for_status()
         settled(client)
-        post(client, "Hello from P01")
+        post(client, "My original conversation").raise_for_status()
         assert model.calls == 1
-        download = client.get("/api/pilot/log")
+        path = server.log_directory / first["file"]
+        download = client.get("/api/recording").raise_for_status()
+        assert download.content == path.read_bytes()
         records = [json.loads(line) for line in download.text.splitlines()]
         assert (
             len([e for e in records if e["event"] == "message" and e["data"]["role"] == "user"])
             == 1
         )
         with httpx.Client(base_url=str(client.base_url), timeout=3) as other:
-            assert other.get("/api/pilot/log").status_code == 404
-        reset = client.post("/api/reset", headers=HEADERS, json={}).json()
-        assert not reset["recording"]["enabled"] and len(reset["messages"]) == 1
-        log = next(tmp_path.glob("*.jsonl"))
+            assert b"My original conversation" not in other.get("/api/recording").content
+        reset = client.post("/api/reset", headers=HEADERS, json={}).raise_for_status().json()
+        assert reset["recording"]["file"] != first["file"] and len(reset["messages"]) == 1
         assert (
-            json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["data"]["reason"]
+            json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["data"]["reason"]
             == "reset"
         )
 
 
-def test_pilot_completion_requires_four_approved_meals_a_current_revision_and_shopping_view(
-    tmp_path,
-):
-    import json
-
+def test_recipe_and_shopping_views_are_recorded_for_current_menu_only():
     with running() as (server, client, _):
-        start_pilot(server, client, tmp_path)
-        finish = {"accept_menu": True, "revision": 0}
-        assert client.post("/api/pilot/finish", headers=HEADERS, json=finish).status_code == 409
+        client.get("/api/state").raise_for_status()
         session = next(iter(server.sessions.values()))
-        manager = ready(2, ("lunch", "dinner"), session.agent.manager.tools)
-        manager.recorder = session.agent.recorder
-        propose(manager)
-        decision(manager)
-        manager.apply("mode", {**evidence(manager, "Show together"), "mode": "together"})
-        propose(manager)
-        decision(manager)
-        session.agent.manager = manager
+        session.agent.manager = ready(1, tools=session.agent.manager.tools)
+        propose(session.agent.manager)
         session.view = planner_view(session.agent)
-        finish["revision"] = session.view["revision"]
-        assert client.post("/api/pilot/finish", headers=HEADERS, json=finish).status_code == 409
-        stale = {"view": "shopping", "revision": finish["revision"] - 1}
+        revision = session.view["revision"]
+        stale = {"view": "shopping", "revision": revision - 1}
         assert client.post("/api/view", headers=HEADERS, json=stale).status_code == 409
-        assert not client.get("/api/state").json()["pilot_can_finish"]
-        current = {"view": "shopping", "revision": finish["revision"]}
-        view = client.post("/api/view", headers=HEADERS, json=current)
-        assert view.json()["pilot_can_finish"]
-        accepted = client.post("/api/pilot/finish", headers=HEADERS, json=finish)
-        assert accepted.status_code == 200 and accepted.json()["pilot_finished"]
-        assert accepted.json()["recording"]["ended"]
-        assert post(client, "Change another meal", request_id="later").status_code == 409
-        assert client.post("/api/pilot/finish", headers=HEADERS, json=finish).status_code == 409
-        records = [json.loads(line) for line in client.get("/api/pilot/log").text.splitlines()]
-        assert len([r for r in records if r["event"] == "task_accepted"]) == 1
-        assert records[-1]["event"] == "session_ended"
+        client.post(
+            "/api/view", headers=HEADERS, json={"view": "shopping", "revision": revision}
+        ).raise_for_status()
+        rows = [json.loads(line) for line in client.get("/api/recording").text.splitlines()]
+        assert [e["data"]["revision"] for e in rows if e["event"] == "view_opened"] == [revision]
 
 
-def test_busy_reset_stops_the_recording_without_late_events(tmp_path):
-    import json
-
+def test_busy_reset_stops_the_recording_without_late_events():
     gate = threading.Event()
     with running(Model(block=gate)) as (server, client, _):
-        start_pilot(server, client, tmp_path)
-        post(client, "Old participant")
-        client.post("/api/reset", headers=HEADERS, json={})
+        old = client.get("/api/state").json()["recording"]["file"]
+        post(client, "Previous conversation").raise_for_status()
+        client.post("/api/reset", headers=HEADERS, json={}).raise_for_status()
         gate.set()
-        snapshot = settled(client)
-        assert not snapshot["recording"]["enabled"]
-        records = [
+        assert settled(client)["recording"]["file"] != old
+        rows = [
             json.loads(line)
-            for line in next(tmp_path.glob("*.jsonl")).read_text(encoding="utf-8").splitlines()
+            for line in (server.log_directory / old).read_text(encoding="utf-8").splitlines()
         ]
-        assert records[-1]["event"] == "session_ended"
+        assert rows[-1]["event"] == "session_ended"
         assert not any(
             e["event"] == "message"
             and e["data"]["role"] == "assistant"
             and e["data"]["turn_id"] > 0
-            for e in records
+            for e in rows
         )
 
 
-def test_recording_folder_failure_keeps_the_current_session_visible(tmp_path):
+def test_unwritable_recording_folder_prevents_new_session_without_losing_current_one(tmp_path):
     occupied = tmp_path / "file"
     occupied.write_text("not a directory", encoding="utf-8")
     with running() as (server, client, _):
-        response = start_pilot(server, client, occupied)
-        assert response.status_code == 507
-        current = client.get("/api/state").json()
-        assert not current["recording"]["enabled"] and len(current["messages"]) == 1
+        current = client.get("/api/state").json()["recording"]
+        server.log_directory = occupied
+        assert client.post("/api/reset", headers=HEADERS, json={}).status_code == 507
+        assert client.get("/api/state").json()["recording"] == current
+        with httpx.Client(base_url=str(client.base_url), timeout=3) as other:
+            assert other.get("/api/state").status_code == 507
 
 
 def test_switching_modes_starts_a_new_chat_and_sends_only_plain_history():
@@ -370,32 +325,23 @@ def test_switching_modes_starts_a_new_chat_and_sends_only_plain_history():
         assert back["mode"] == "planner" and len(back["messages"]) == 1
 
 
-def test_plain_pilot_recording_requires_consent_and_leaves_outcome_for_review(tmp_path):
+def test_plain_chat_records_text_and_timing_automatically_without_claiming_task_success():
     with running(plain_provider=TextModel()) as (server, client, _):
-        client.post("/api/reset", headers=HEADERS, json={"mode": "plain"}).raise_for_status()
-        assert start_pilot(server, client, tmp_path, consent=False).status_code == 400
-        start = start_pilot(server, client, tmp_path, participant="P00", order="B-A").json()
+        start = (
+            client.post("/api/reset", headers=HEADERS, json={"mode": "plain"})
+            .raise_for_status()
+            .json()
+        )
         assert start["recording"]["condition"] == "B" and not start["messages"]
         post(client, "Plan four meals for two adults.").raise_for_status()
         settled(client)
-        assert (
-            client.post("/api/reset", headers=HEADERS, json={"mode": "planner"}).status_code == 409
-        )
-        assert (
-            client.post(
-                "/api/pilot/finish", headers=HEADERS, json={"accept_menu": True}
-            ).status_code
-            == 409
-        )
-        end = client.post("/api/pilot/end", headers=HEADERS, json={}).json()
-        assert end["recording"]["ended"] and end["pilot_finished"]
-        assert post(client, "Later message", request_id="later").status_code == 409
-        path = tmp_path / start["recording"]["file"]
+        path = server.log_directory / start["recording"]["file"]
+        assert client.get("/api/recording").content == path.read_bytes()
+        client.post("/api/reset", headers=HEADERS, json={"mode": "planner"}).raise_for_status()
         data = summarize(path)
-        assert data["recording_complete"] and data["condition"] == "B" and data["order"] == "B-A"
+        assert data["recording_complete"] and data["condition"] == "B" and data["order"] is None
         assert data["explicit_acceptance"] is None and data["success_within_15_minutes"] is None
         assert data["user_turns_to_accept_or_end"] == 1 and data["model_calls"] == 1
         assert (
             data["logical_tool_calls"] == data["menu_snapshots"] == data["accepted_decisions"] == 0
         )
-        assert client.get("/api/pilot/log").content == path.read_bytes()

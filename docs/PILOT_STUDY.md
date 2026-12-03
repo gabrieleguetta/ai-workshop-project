@@ -26,10 +26,11 @@ Record interventions and genuine clarifications.
 
 ## Consent and preparation
 
-Obtain the signed participation and recording consent before collecting data. Use P01/P02
-rather than names in application records. Explain what the system sends to its model provider,
-that recipe searches use TheMealDB, and that pilot mode saves timestamped messages, tool calls,
-menu versions, approvals, and timing locally. Ask participants to avoid unnecessary identifying
+Obtain signed participation and recording consent before using the automatically recorded UI.
+Use P01/P02 in the facilitator's notes and associate each task with its recording filename.
+Explain what the system sends to its model provider, that recipe searches use TheMealDB, and that
+the app saves timestamped messages, tool calls, menu versions, approvals, and timing locally.
+Ask participants to avoid unnecessary identifying
 or medical details in free text. Agree storage access and retention with the lecturer; do not
 commit recordings, completed questionnaires, or observation notes to Git.
 
@@ -39,30 +40,28 @@ are evidence of the checks they ran, not a claim that another laptop or the brow
 
 ## System A: recorded planner task
 
-1. Start the local UI and select **Start pilot**.
-2. Enter P01 or P02, select the participant's order, and confirm signed consent. This starts a
-   fresh task. The visible recording notice must show the correct participant and laptop.
+1. Start the local UI and select **Planner**.
+2. Click **New session** for a fresh recording. Keep the participant's code and condition order
+   with the recording filename in the observation sheet.
 3. Ask the participant to plan the four meals. Let them express constraints in their own words.
 4. They review the requirement summary, approve or correct it, then review the first day.
 5. They choose how to continue and approve the remaining meals. They may request corrections;
    do not force a correction merely to produce a nonzero correction-uptake score.
 6. They inspect recipes and open the **current** shopping list. After a recipe change, reopen
    the list so the recorded view corresponds to the updated menu.
-7. **Accept whole menu & finish task** is their explicit final acceptance. It is available only
-   after all four meals are approved and the current shopping list has been opened. Finishing
-   ends the recording and prevents further changes in that task.
+7. After approving four meals and opening the current shopping list, the participant writes that
+   they accept the whole menu. The facilitator records that message as the end of the task.
 8. Download the recording and plan if needed. Start a new session for the next task/participant.
    Reset clears working state but retains the recording. Logs never restore old preferences.
 
-Normal unrecorded conversations remain available. P00 is reserved for validation, and preflight
-records are separately marked. Do not include them in participant results.
+Use a separate log folder for rehearsals. Exclude rehearsals and preflight records from participant results.
 
 ## System B and observation records
 
 Choose **Plain chat** in the mode selector before starting a fresh recorded task. It uses the same
 configured model and sends only the conversation to it. Type final whole-menu acceptance in the
-chat after the shopping list is shown, then choose **End recording**. Download the recording for
-timestamps and text, and use the consented screen recording as specified in the study plan.
+chat after the shopping list is shown, then export the recording and start a new session. Use the
+consented screen recording as specified in the study plan.
 The observer confirms the accepted menu and shopping list from the transcript and screen recording.
 Use docs/pilot_observations.csv as the
 blank template; save completed copies under ignored outputs/pilot/, not over the tracked template.

@@ -23,8 +23,10 @@ from models import (
     Slot,
     Turn,
 )
+from providers import Provider
+from recipe_fallback import estimate_missing_recipe_data
 from rendering import menu, outputs, summary
-from session_logging import SessionLog
+from session_logging import RecordingError, SessionLog
 from tools import MealDataRequest, MealTools, RecipeQuery, scale_recipe
 
 
@@ -94,9 +96,10 @@ ACTION_MODELS: dict[str, type[Model]] = {
 
 
 class StateManager:
-    def __init__(self, tools: MealTools):
+    def __init__(self, tools: MealTools, *, estimate_provider: Optional[Provider] = None):
         self.state = Session()
         self.tools = tools
+        self.estimate_provider = estimate_provider
         self.recorder: Optional[SessionLog] = None
 
     def add_turn(self, text: str) -> Turn:
@@ -462,6 +465,8 @@ class StateManager:
             try:
                 raw = getattr(self.tools, name)(request.model_copy(deep=True))
                 value = model.model_validate(raw)
+            except RecordingError:
+                raise
             except Exception:
                 value = model(status="error")
             setattr(meal, attr, value)
@@ -489,6 +494,8 @@ class StateManager:
             result = RecipeResult.model_validate(
                 self.tools.search_recipes(query.model_copy(deep=True))
             )
+        except RecordingError:
+            raise
         except Exception:
             result = RecipeResult(status="error")
         meal.recipe_status = result.status
@@ -545,6 +552,14 @@ class StateManager:
         was_approved = {key: s.meals[key].approved for key in keys if key in s.meals}
         for dish in action.dishes:
             s.meals[dish.slot_id] = self.develop(dish)
+        if self.estimate_provider is not None:
+            estimate_missing_recipe_data(
+                self.estimate_provider,
+                self.tools,
+                [s.meals[dish.slot_id] for dish in action.dishes],
+                self.recorder,
+                s.turns[-1].id if s.turns else None,
+            )
         s.revision += 1
         recheck(s)
         s.replacement = None

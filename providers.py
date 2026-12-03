@@ -30,7 +30,9 @@ class Response(Model):
 class Provider(Protocol):
     name: str
 
-    def complete(self, messages: list[dict[str, str]]) -> Response: ...
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response: ...
 
     def complete_text(self, messages: list[dict[str, str]]) -> str: ...
 
@@ -108,7 +110,9 @@ class OpenRouterProvider:
         self.client = client
         self.name = f"OpenRouter ({model})"
 
-    def complete(self, messages: list[dict[str, str]]) -> Response:
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response:
         body = {
             "model": self.model,
             "messages": messages,
@@ -121,15 +125,16 @@ class OpenRouterProvider:
                 },
             },
         }
-        return parse_response(self._content(body))
+        return parse_response(self._content(body, timeout=timeout))
 
     def complete_text(self, messages: list[dict[str, str]]) -> str:
         return self._content({"model": self.model, "messages": messages})
 
-    def _content(self, body: dict) -> str:
+    def _content(self, body: dict, *, timeout: Optional[float] = None) -> str:
+        request_timeout = self.timeout if timeout is None else min(self.timeout, timeout)
         try:
             if self.client is None:
-                with httpx.Client(timeout=self.timeout) as client:
+                with httpx.Client(timeout=request_timeout) as client:
                     response = client.post(
                         "https://openrouter.ai/api/v1/chat/completions",
                         headers={"Authorization": f"Bearer {self.key}"},
@@ -140,7 +145,7 @@ class OpenRouterProvider:
                     "https://openrouter.ai/api/v1/chat/completions",
                     headers={"Authorization": f"Bearer {self.key}"},
                     json=body,
-                    timeout=self.timeout,
+                    timeout=request_timeout,
                 )
         except httpx.TimeoutException:
             raise ProviderError("OpenRouter timed out. Please try again.") from None
@@ -245,9 +250,14 @@ class CodexProvider:
         else:
             raise ProviderError("Codex login method is unrecognized. Check `codex login status`.")
 
-    def complete(self, messages: list[dict[str, str]]) -> Response:
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response:
         output = self._execute(
-            json.dumps(messages[1:], ensure_ascii=False), messages[0]["content"], structured=True
+            json.dumps(messages[1:], ensure_ascii=False),
+            messages[0]["content"],
+            structured=True,
+            timeout=timeout,
         )
         return parse_codex_events(output)
 
@@ -260,7 +270,14 @@ class CodexProvider:
         )
         return parse_codex_text(output)
 
-    def _execute(self, prompt: str, instruction_text: str, *, structured: bool) -> str:
+    def _execute(
+        self,
+        prompt: str,
+        instruction_text: str,
+        *,
+        structured: bool,
+        timeout: Optional[float] = None,
+    ) -> str:
         # Each request uses a fresh isolated directory and ephemeral thread.
         with tempfile.TemporaryDirectory(prefix="nutrition-model-") as directory:
             root = Path(directory)
@@ -324,7 +341,7 @@ class CodexProvider:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    timeout=self.timeout,
+                    timeout=self.timeout if timeout is None else min(self.timeout, timeout),
                     shell=False,
                     env=environment,
                 )

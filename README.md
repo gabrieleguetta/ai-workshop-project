@@ -26,13 +26,14 @@ inference and recipe searches still require Internet access. Each browser sessio
 and kept in server memory. **New session** clears that working conversation and plan.
 Choose **Plain chat** to start a fresh conversation with the same model and text replies.
 Plain chat sends conversation history without planner actions or recipe tools and offers a chat
-download. In a recorded pilot it is System B, while Planner is System A.
-Normal sessions are not recorded. **Start pilot** starts a fresh task after signed consent is
-confirmed and saves timestamped JSONL messages, logical tool calls, approvals, menu versions,
-and timings under ignored `outputs/sessions/`. Recordings survive reset and never restore state.
-Pilot tasks use anonymous participant/laptop codes and the neutral System A label. Finishing
-requires four approved meals, viewing the current shopping list, and explicit whole-menu acceptance.
-Approval and data verification remain separate; unavailable values are never presented as zero.
+download. Both web modes automatically save timestamped JSONL messages and timing under ignored
+`outputs/sessions/`. Planner adds tool calls, approvals, and menu versions. **Download recording**
+saves a copy. Recordings survive mode changes and resets and never restore session state.
+
+For a retrieved recipe with missing quantities or timing, Planner can call the model once per
+proposal batch. The app uses the existing ingredient tables to calculate rough totals from estimated
+grams and displays the result as an **AI estimate**. The original recipe, shopping list, and target
+checks keep their source evidence. If estimates remain unavailable, the UI leaves those fields blank.
 
 Use [the two-user pilot guide](docs/PILOT_STUDY.md), the blank
 [observation sheet](docs/pilot_observations.csv), and [five-minute demo script](docs/DEMO_SCRIPT.md).
@@ -169,7 +170,8 @@ Known limits:
 - **Servings are assumed.** TheMealDB gives no servings, so every recipe is treated as 4 servings
   before scaling.
 - **Rough gram conversions.** One cup is taken as 240 g for every food.
-- **No cooking times.** TheMealDB has none, so time targets show *cannot verify*.
+- **No source cooking times.** TheMealDB has none, so time targets show *cannot verify*. The web UI
+  can display a separately labeled AI time estimate.
 - **Prices are estimates,** not live supermarket quotes. They are always shown as estimates.
 - **Partial coverage.** About 58% (359 of 623) of TheMealDB's non-dessert recipes get complete nutrition.
   The rest show *unavailable* until missing ingredients are added to the CSVs. To add one, put a
