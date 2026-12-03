@@ -1,0 +1,73 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183a35">
+  <meta name="description" content="Plan meals together, review real recipes, and stay in control of every change.">
+  <title>Table — meal planning, together</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#composer">Skip to conversation</a>
+  <header class="app-header">
+    <a id="brand" class="brand" href="/" aria-label="Table home"><span id="brand-symbol" class="brand-symbol" aria-hidden="true">t</span><span id="brand-word">table</span><span id="brand-period" class="brand-period">.</span></a>
+    <div class="header-description">A plan that works for you.</div>
+    <div class="header-actions">
+      <button id="demo-toggle" class="button quiet" aria-expanded="false" aria-controls="demo-guide">Demo guide</button>
+      <button id="pilot-toggle" class="button outline">Start pilot</button>
+      <button id="new-session" class="button outline">New session</button>
+      <button id="export" class="button primary" disabled>Download plan</button>
+    </div>
+  </header>
+
+  <div class="app-layout">
+    <aside class="conversation" aria-label="Conversation with the planner">
+      <div class="conversation-heading">
+        <div><p class="eyebrow">YOUR PLANNING PARTNER</p><h1>Let’s make a plan.</h1></div>
+        <span class="session-label">Fresh perspective. Your choices.</span>
+      </div>
+      <div id="chat" class="chat" aria-label="Messages"></div>
+      <div id="working" class="working" role="status" aria-live="polite" hidden><span class="spinner"></span><span id="working-text">The planner is working…</span></div>
+      <div id="error" class="error-notice" role="alert" hidden></div>
+      <div id="suggestions" class="suggestions" aria-label="Conversation starters">
+        <button data-starter="Plan two dinners for two people. Please help me work through my preferences.">Two dinners for two</button>
+        <button data-starter="I’d like a vegetarian meal plan. Eggs and dairy are fine. Please ask me what else you need.">A vegetarian plan</button>
+        <button data-starter="Help me plan one dinner for tomorrow. Start by asking about my preferences.">Just one meal</button>
+      </div>
+      <form id="chat-form" class="composer-wrap">
+        <label class="sr-only" for="composer">Message the planner</label>
+        <div class="composer-box"><textarea id="composer" placeholder="Tell me what you have in mind…" rows="3" maxlength="4000"></textarea><button id="send" class="send-button" type="submit" disabled aria-label="Send message">Send</button></div>
+        <div class="composer-caption"><span>Enter to send · Shift + Enter for a new line</span><span id="character-count">0 / 4000</span></div>
+        <p class="privacy-note">Messages go to your model provider. Pilot mode records only after consent. <button id="privacy-toggle" type="button" class="text-button">How it works</button></p>
+      </form>
+    </aside>
+
+    <main id="workspace" class="workspace">
+      <div class="workspace-intro"><div><p class="eyebrow">YOUR MEAL-PLANNING WORKSPACE</p><h2 id="workspace-title">Your table. Your way.</h2><p>Real recipes, clear estimates, and room to change your mind.</p></div><div class="model-label"><span class="connection-dot" id="connection-dot"></span><span id="model-label">Connecting to your planner</span></div></div>
+      <ol class="progress" aria-label="Planning progress"><li id="progress-collect" class="current"><span>1</span>Your preferences</li><li id="progress-plan"><span>2</span>Review the menu</li><li id="progress-complete"><span>3</span>Make it yours</li></ol>
+
+      <section id="demo-guide" class="demo-guide" aria-label="Five-minute demo guide" hidden><div class="section-heading"><div><p class="eyebrow">LIVE PRESENTATION</p><h3>The five-minute demo</h3></div><div class="demo-timer"><span id="demo-clock">5:00</span><button id="demo-start" class="button outline">Start timer</button></div></div><p>Load one prepared message at a time, then send it yourself. Confirm each result before continuing.</p><div id="demo-steps"></div></section>
+
+      <section id="pilot-panel" class="pilot-panel" aria-live="polite" hidden></section>
+      <section id="preferences" class="preferences" hidden><details id="preferences-details"><summary><span>Your preferences</span><span id="preference-status" class="subtle-label">Ready to review</span></summary><div id="preferences-content"></div></details></section>
+      <section id="checkpoint" class="checkpoint" aria-live="polite" hidden></section>
+
+      <div class="workspace-toolbar"><div class="tabs" role="tablist" aria-label="Plan views"><button class="tab active" id="tab-menu" role="tab" aria-selected="true" aria-controls="panel-menu" data-tab="menu">Menu <span id="meal-count" class="tab-count">0</span></button><button class="tab" id="tab-recipes" role="tab" aria-selected="false" aria-controls="panel-recipes" data-tab="recipes">Recipes</button><button class="tab" id="tab-shopping" role="tab" aria-selected="false" aria-controls="panel-shopping" data-tab="shopping">Shopping list</button></div><span id="approval-status" class="approval-status">Nothing planned yet</span></div>
+
+      <section id="panel-menu" class="tab-panel" role="tabpanel" aria-labelledby="tab-menu">
+        <div id="empty-menu" class="empty-state"><div class="empty-mark" aria-hidden="true"><span></span><i></i><b></b></div><p class="eyebrow">GOOD MEALS START WITH YOU</p><h3>A little conversation.<br>A plan that fits.</h3><p>Tell the planner about your days, diners, and preferences. Your menu will take shape here, one decision at a time.</p><div class="empty-promises"><span>Share what matters</span><span>Review real recipes</span><span>Choose what stays</span></div></div>
+        <div id="meal-days"></div>
+      </section>
+      <section id="panel-recipes" class="tab-panel" role="tabpanel" aria-labelledby="tab-recipes" hidden><div id="recipes-content"></div></section>
+      <section id="panel-shopping" class="tab-panel" role="tabpanel" aria-labelledby="tab-shopping" hidden><div id="shopping-content"></div></section>
+      <footer class="workspace-footer"><span>Recipes from TheMealDB. Nutrition and costs are estimates.</span><span>You approve the meals. Missing data stays visible.</span></footer>
+    </main>
+  </div>
+
+  <dialog id="privacy-dialog"><div class="dialog-heading"><h2>How your session works</h2><button id="privacy-close" class="button quiet">Close</button></div><p>The planner runs on this computer. Your messages are sent to the selected model provider, and recipe searches go to TheMealDB.</p><p>Conversation and meal state stay in the server’s memory. New session clears them for the next participant. Closing or restarting the server clears all sessions; reloading the page keeps your current session while the server is running.</p><p>Normal sessions are not recorded. Pilot mode requires explicit consent confirmation and saves timestamped messages, tool calls, menu versions, and approvals locally. New session clears the working plan but keeps its pilot recording. Recordings never restore preferences. Download plan exports only the plan.</p><p>Recipe servings are assumed to be four before scaling. Nutrition, quantities, and costs may be estimates. Preparation times are unavailable when the recipe source supplies none. Approving a meal does not verify missing information or packaged-food allergy safety.</p></dialog>
+  <dialog id="reset-dialog"><div class="dialog-heading"><h2>Start a fresh session?</h2></div><p>This clears the current conversation and plan from this session. Download your plan first if you want to keep it.</p><button id="reset-cancel" class="button outline">Keep this session</button> <button id="reset-confirm" class="button primary">Start new session</button></dialog>
+  <dialog id="pilot-dialog"><form id="pilot-form"><div class="dialog-heading"><h2>Start a recorded pilot task</h2><button id="pilot-cancel" class="button quiet" type="button">Cancel</button></div><p>This starts a fresh System A task and saves timestamped messages, tool calls, menu versions, and approvals locally. The current plan will be cleared. Use an anonymous code, never a name.</p><label class="pilot-label" for="pilot-participant">Participant code</label><input id="pilot-participant" name="participant" value="P01" pattern="P[0-9]{2,4}" maxlength="5" required autocomplete="off"><label class="pilot-label" for="pilot-order">Participant’s task order</label><select id="pilot-order"><option value="A-B">A then B</option><option value="B-A">B then A</option></select><label class="pilot-consent"><input id="pilot-consent" type="checkbox" required> I confirm signed consent for participation and recording has been obtained.</label><p id="pilot-error" class="pilot-form-error" role="alert" hidden></p><button id="pilot-start" class="button primary" type="submit">Start recorded task</button></form></dialog>
+</body>
+</html>

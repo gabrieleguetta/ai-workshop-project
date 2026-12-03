@@ -61,6 +61,17 @@ def test_provider_selection(provider, env, expected):
     assert selected.name == expected
 
 
+def test_model_override_applies_to_the_selected_provider():
+    env = {"OPENROUTER_API_KEY": "test-key", "OPENROUTER_MODEL": "configured", "CODEX_MODEL": ""}
+    openrouter = select_provider("auto", env, model="override", codex_default="codex-default")
+    assert openrouter.name == "OpenRouter (override)"
+    codex = select_provider(
+        "codex", env, codex_default="codex-default", codex_factory=SimpleNamespace
+    )
+    assert codex.model == "codex-default"
+    assert env["OPENROUTER_MODEL"] == "configured" and not env["CODEX_MODEL"]
+
+
 @pytest.mark.parametrize("env", [{}, {"OPENROUTER_API_KEY": "test-key"}])
 def test_explicit_openrouter_missing_setup_never_falls_back(env):
     with pytest.raises(ProviderError, match="OPENROUTER"):

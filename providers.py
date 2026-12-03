@@ -347,10 +347,16 @@ def parse_codex_events(output: str) -> Response:
         ) from None
 
 
+PILOT_CODEX_MODEL = "gpt-6.1-sol"
+
+
 def select_provider(
     provider: str = "auto",
     env: Optional[dict[str, str]] = None,
     codex_factory: Callable = CodexProvider,
+    *,
+    model: Optional[str] = None,
+    codex_default: str = "",
 ) -> Provider:
     config = os.environ if env is None else env
     if provider not in ("auto", "openrouter", "codex"):
@@ -363,6 +369,8 @@ def select_provider(
         raise ProviderError("PLANNER_TIMEOUT must be a number between 0 and 600 seconds.") from None
     if provider == "openrouter" or (provider == "auto" and config.get("OPENROUTER_API_KEY")):
         return OpenRouterProvider(
-            config.get("OPENROUTER_API_KEY", ""), config.get("OPENROUTER_MODEL", ""), timeout
+            config.get("OPENROUTER_API_KEY", ""),
+            model or config.get("OPENROUTER_MODEL", ""),
+            timeout,
         )
-    return codex_factory(model=config.get("CODEX_MODEL", ""), timeout=timeout)
+    return codex_factory(model=model or config.get("CODEX_MODEL") or codex_default, timeout=timeout)

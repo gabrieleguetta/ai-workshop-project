@@ -3,9 +3,59 @@
 Final project for **Workshop in Developing Human–AI Collaborative Systems** (BIU 89-6566).
 **Team:** Gabriele Guetta, Guy Gedalia.
 
-A Python terminal conversation that plans the user's requested days, meals and servings.
+A local browser and Python terminal planner for the user's requested days, meals and servings.
 English only. Every run starts with fresh preferences, conversation,
 approvals and menu. Earlier planning sessions are never restored.
+
+## Local web interface and pilot demo
+
+Run `scripts/start_planner.ps1` from PowerShell, or:
+
+```powershell
+.venv\Scripts\python web_app.py --provider codex --model gpt-6.1-sol --open
+```
+
+Open **http://127.0.0.1:8765**. The local interface has a real chat, requirement confirmation,
+meal approvals, recipe sources, per-person calories, household cost estimates, a consolidated
+shopping list, plan download, and a six-step Demo guide with a five-minute timer. It uses the
+same Python agent and evidence checks as the terminal version. Buttons send actual user messages;
+they do not bypass the approval rules. No extra UI dependencies are required.
+
+The server binds only to this computer. It reuses the configured provider's sign-in; model
+inference and recipe searches still require Internet access. Each browser session is isolated
+and kept in server memory. **New session** clears that working conversation and plan.
+Normal sessions are not recorded. **Start pilot** starts a fresh task after signed consent is
+confirmed and saves timestamped JSONL messages, logical tool calls, approvals, menu versions,
+and timings under ignored `outputs/sessions/`. Recordings survive reset and never restore state.
+Pilot tasks use anonymous participant/laptop codes and the neutral System A label. Finishing
+requires four approved meals, viewing the current shopping list, and explicit whole-menu acceptance.
+Approval and data verification remain separate; unavailable values are never presented as zero.
+
+Use [the two-user pilot guide](docs/PILOT_STUDY.md), the blank
+[observation sheet](docs/pilot_observations.csv), and [five-minute demo script](docs/DEMO_SCRIPT.md).
+For a shorter pre-presentation check, use the [four-interaction manual script](docs/MANUAL_SMOKE_TEST.md),
+rehearsed with the real agent in about 52 seconds.
+The pilot results must be filled in by actual participants; software checks are not a user study.
+The evaluation deck specifies two days of lunch and dinner, a 15-minute cap per task, and
+counterbalanced A/B order. See [session logging](docs/SESSION_LOGGING.md) and
+[laptop setup](docs/LAPTOP_SETUP.md) for the recording schema and fixed-version installation.
+
+```powershell
+.\scripts\setup_planner.ps1
+.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --expected-commit <reviewed-sha>
+.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol
+```
+
+Set a distinct `PILOT_LAPTOP_ID` in `.env` on each physical laptop. Each needs its own provider
+sign-in and passing checks. P00 recordings are validation data. Browser validation and live
+preflight are separate checks.
+
+```powershell
+.venv\Scripts\python demo.py --paced
+```
+
+This runs the prepared interaction with live model and recipe calls, checks final approval and
+the isolated replacement, and records actual timing under ignored `outputs/rehearsals/`.
 
 ## Install and run
 
@@ -147,6 +197,9 @@ real end-to-end persona evaluation. Exact executed commands and counts are recor
 | File | Responsibility |
 | --- | --- |
 | `main.py` | CLI, configuration, fresh run, clean exit |
+| `web_app.py`, `web/` | Local HTTP UI, isolated sessions, pilot consent and task completion |
+| `session_logging.py` | Opt-in timestamped JSONL, secret masking, durable writes |
+| `preflight.py` | Source, dependencies, recording and real provider/food checks per laptop |
 | `agent.py` | Runtime instructions and bounded single-agent loop |
 | `providers.py` | OpenRouter and isolated Codex structured-response adapters |
 | `models.py` | Validated in-memory state and evidence contracts |
@@ -161,7 +214,8 @@ real end-to-end persona evaluation. Exact executed commands and counts are recor
 Guy implements the CLI, model access, collaboration, state, rules, outputs and internal tests.
 Gabriele implements **and connects** real recipe/nutrition/price tools and owns real end-to-end
 tests, including the vegetarian on a tight budget, nut-allergy user and high-protein runner.
-No database, saved preference profile, web UI or multi-agent system is used.
+No database, saved preference profile, or multi-agent system is used. The optional local web UI
+shares the same in-memory planning engine as the terminal interface.
 
 ## Course evaluation plan
 

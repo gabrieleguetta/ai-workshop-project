@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import date
+from typing import Optional
 
 from providers import Provider
+from session_logging import RecordingError, RecordingTools, SessionLog
 from state import StateManager, action_contracts
 from tools import MealTools
 
@@ -56,8 +59,10 @@ Before ANY proposal call summary with {} once missing answers are collected. Pyt
 summary and waits. Interpret the next real response contextually; decision must target exactly
 the pending ID/revision. If unclear, ask a short clarification instead. Never use a prior turn
 to approve a new summary or proposal. A summary assertion or approved=true is not authorization.
-There are NO buttons, panels or on-screen controls: the user approves only by typing in chat, and
-YOU record it. When state.pending is set and the current user message clearly approves/rejects it,
+Users approve through real chat messages; some interfaces offer buttons that send those messages.
+Buttons do not update authoritative state: YOU record the decision. Never assume a particular
+interface or require a button click; typed replies always work. When state.pending is set and
+the current user message clearly approves/rejects it,
 your action MUST be decision with target=state.pending.id, revision=state.pending.revision, the
 current turn_id and an exact quote. Never claim a summary is shown unless you call summary now;
 if state.pending is null and the summary is unapproved, call summary with {} instead of asking.
@@ -89,7 +94,8 @@ The state has separate draft/approved versions, technical checks, pending decisi
 Never promise verified allergy package safety from generic ingredients. Unknown times, recipes,
 nutrition or prices get short user-friendly pending messages. Do not expose schemas, classes,
 stack traces or internal errors. Never retry a disconnected tool or ask the user to connect it.
-No transcript/preferences persist between application runs. At completion Python renders the
+Planning state is never restored from past sessions. In opt-in pilot mode, the application records
+messages and state changes for evaluation; never promise that recording is disabled. At completion Python renders the
 latest menu, recipes, and consolidated shopping list from the SAME state. Missing quantities
 make the list partial. No purchasing, deliveries, medical coaching or inventory features.
 
@@ -109,8 +115,61 @@ class Agent:
         self.manager = StateManager(tools)
         self.max_actions = max_actions
         self.history: list[dict[str, str]] = []
+        self.recorder: Optional[SessionLog] = None
+
+    def start_recording(self, recorder: SessionLog) -> None:
+        if self.manager.state.turns or self.recorder:
+            raise ValueError("Start recording only in a fresh session.")
+        self.recorder = recorder
+        self.manager.recorder = recorder
+        self.manager.tools = RecordingTools(self.manager.tools, recorder)
+
+    def close_recording(self, reason: str) -> None:
+        if self.recorder:
+            self.recorder.close(reason)
 
     def reply(self, text: str) -> str:
+        started = time.monotonic()
+        turn_id = len(self.manager.state.turns) + 1
+        if self.recorder:
+            self.recorder.record("message", {"role": "user", "turn_id": turn_id, "content": text})
+        try:
+            result = self._reply(text)
+        except RecordingError:
+            raise
+        except Exception as error:
+            if self.recorder:
+                self.recorder.record_many(
+                    [
+                        ("error", {"turn_id": turn_id, "error_type": type(error).__name__}),
+                        (
+                            "turn_finished",
+                            {
+                                "turn_id": turn_id,
+                                "status": "error",
+                                "duration_seconds": round(time.monotonic() - started, 4),
+                            },
+                        ),
+                    ]
+                )
+            raise
+        if self.recorder:
+            self.recorder.record_many(
+                [
+                    ("message", {"role": "assistant", "turn_id": turn_id, "content": result}),
+                    (
+                        "turn_finished",
+                        {
+                            "turn_id": turn_id,
+                            "status": "ok",
+                            "duration_seconds": round(time.monotonic() - started, 4),
+                        },
+                    ),
+                ]
+            )
+        return result
+
+    def _reply(self, text: str) -> str:
         self.manager.add_turn(text)
         self.history.append({"role": "user", "content": text})
         for _ in range(self.max_actions):
@@ -128,7 +187,31 @@ class Agent:
                     + json.dumps(context, ensure_ascii=False),
                 },
             ]
-            response = self.provider.complete(messages)
+            model_started = time.monotonic()
+            try:
+                response = self.provider.complete(messages)
+            except Exception as error:
+                if self.recorder:
+                    self.recorder.record(
+                        "model_call",
+                        {
+                            "turn_id": self.manager.state.turns[-1].id,
+                            "status": "error",
+                            "error_type": type(error).__name__,
+                            "duration_seconds": round(time.monotonic() - model_started, 4),
+                        },
+                    )
+                raise
+            if self.recorder:
+                self.recorder.record(
+                    "model_call",
+                    {
+                        "turn_id": self.manager.state.turns[-1].id,
+                        "status": "ok",
+                        "action": response.action,
+                        "duration_seconds": round(time.monotonic() - model_started, 4),
+                    },
+                )
             try:
                 arguments = json.loads(response.arguments_json)
                 if not isinstance(arguments, dict):
