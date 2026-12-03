@@ -42,12 +42,13 @@ counterbalanced A/B order. See [session logging](docs/SESSION_LOGGING.md) and
 
 ```powershell
 .\scripts\setup_planner.ps1
-.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --laptop-id L01 --expected-commit <reviewed-sha>
-.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol -LaptopId L01
+.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --expected-commit <reviewed-sha>
+.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol
 ```
 
-Each physical laptop needs its own provider sign-in and passing checks. P00 recordings are
-validation data. Browser validation and live-service preflight are separate checks.
+Set a distinct `PILOT_LAPTOP_ID` in `.env` on each physical laptop. Each needs its own provider
+sign-in and passing checks. P00 recordings are validation data. Browser validation and live
+preflight are separate checks.
 
 ```powershell
 .venv\Scripts\python demo.py --paced

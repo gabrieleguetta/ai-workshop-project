@@ -28,7 +28,7 @@ def check_laptop(
     live: bool = False,
     provider: Optional[str] = None,
     model: Optional[str] = None,
-    laptop_id: str = "L01",
+    laptop_id: Optional[str] = None,
     log_dir: Optional[Path] = None,
     expected_commit: Optional[str] = None,
 ) -> dict:
@@ -37,7 +37,9 @@ def check_laptop(
     result = {
         "schema_version": 1,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "laptop_id": laptop_id,
+        "laptop_id": laptop_id
+        if laptop_id is not None
+        else os.environ.get("PILOT_LAPTOP_ID", "L01"),
         "python": platform.python_version(),
         "os": platform.system(),
         "live_requested": live,
@@ -65,7 +67,21 @@ def check_laptop(
         from dotenv import load_dotenv
 
         load_dotenv(ROOT / ".env", override=False)
-        from session_logging import RecordingError, SessionLog, code_version
+        from session_logging import (
+            DEFAULT_LAPTOP_ID,
+            LAPTOP,
+            RecordingError,
+            SessionLog,
+            code_version,
+        )
+
+        laptop_id = (
+            laptop_id
+            if laptop_id is not None
+            else os.environ.get("PILOT_LAPTOP_ID", DEFAULT_LAPTOP_ID)
+        )
+        result["laptop_id"] = laptop_id
+        check("laptop_id", bool(LAPTOP.fullmatch(laptop_id)), "Use an anonymous code such as L01.")
 
         source_version = code_version()
         result["code"] = source_version
@@ -73,18 +89,27 @@ def check_laptop(
             matched = bool(
                 re.fullmatch(r"[a-fA-F0-9]{7,40}", expected_commit)
                 and source_version["commit"]
-                and source_version["commit"].startswith(expected_commit)
+                and source_version["commit"].startswith(expected_commit.lower())
                 and source_version["tracked_changes"] is False
+                and source_version["untracked_runtime_files"] is False
             )
             check(
-                "tested_release", matched, "Commit must match and tracked files must be unchanged."
+                "tested_release",
+                matched,
+                "Commit must match, tracked files must be unchanged, and untracked runtime files must be absent.",
             )
         destination = log_dir or Path(
             os.environ.get("PLANNER_LOG_DIR", str(ROOT / "outputs/sessions"))
         )
         try:
             log = SessionLog(
-                destination, "P00", laptop_id, "preflight", "preflight", purpose="preflight"
+                destination,
+                "P00",
+                laptop_id,
+                "preflight",
+                "preflight",
+                purpose="preflight",
+                code=source_version,
             )
             log.record("preflight_check", {"check": "write_and_flush", "ok": True})
             log.close("preflight_complete")
@@ -118,19 +143,12 @@ def check_laptop(
                 "Ingredient CSV files must exist and have matching valid rows.",
             )
         selected = provider or os.environ.get("PLANNER_PROVIDER", "auto")
-        openrouter = selected == "openrouter" or (
-            selected == "auto" and bool(os.environ.get("OPENROUTER_API_KEY"))
-        )
-        if model:
-            os.environ["OPENROUTER_MODEL" if openrouter else "CODEX_MODEL"] = model
-        elif not openrouter and not os.environ.get("CODEX_MODEL"):
-            os.environ["CODEX_MODEL"] = "gpt-6.1-sol"
         result["provider_requested"] = selected
         if live and all(c["ok"] for c in checks):
-            from providers import ProviderError, select_provider
+            from providers import PILOT_CODEX_MODEL, ProviderError, select_provider
 
             try:
-                connection = select_provider(selected)
+                connection = select_provider(selected, model=model, codex_default=PILOT_CODEX_MODEL)
                 result["provider"] = connection.name
                 result["model"] = getattr(connection, "model", "")
                 response = connection.complete(
@@ -208,7 +226,7 @@ def main() -> int:
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--provider", choices=("auto", "codex", "openrouter"))
     parser.add_argument("--model")
-    parser.add_argument("--laptop-id", type=laptop_code, default="L01")
+    parser.add_argument("--laptop-id", type=laptop_code)
     parser.add_argument("--log-dir", type=Path)
     parser.add_argument("--expected-commit")
     parser.add_argument("--report", type=Path)
@@ -216,8 +234,10 @@ def main() -> int:
     result = check_laptop(
         args.live, args.provider, args.model, args.laptop_id, args.log_dir, args.expected_commit
     )
+    code = result["laptop_id"]
+    report_code = code if re.fullmatch(r"L[0-9]{2,4}", code) else "invalid-laptop"
     report = args.report or ROOT / "outputs" / (
-        "preflight-" + args.laptop_id + "-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
+        "preflight-" + report_code + "-" + datetime.now().strftime("%Y%m%d-%H%M%S") + ".json"
     )
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

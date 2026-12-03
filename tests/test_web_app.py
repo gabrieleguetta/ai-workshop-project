@@ -171,6 +171,7 @@ def test_provider_failure_is_visible_and_a_followup_can_recover():
 
 def test_invalid_or_oversized_messages_are_rejected():
     with running() as (_, client, model):
+        assert client.post("/api/message", headers=HEADERS).status_code == 400
         for text in ("", " " * 3, "a" * 4001, 123):
             assert post(client, text).status_code == 400
         response = client.post("/api/message", headers=HEADERS, content="a" * 16001)
@@ -212,6 +213,17 @@ def test_pilot_requires_consent_and_anonymous_codes(tmp_path):
         assert response.status_code == 200
         assert response.json()["recording"]["participant_id"] == "P01"
         assert not response.json()["plan"]["meals"]
+
+
+def test_unfinished_pilot_cannot_be_replaced_without_an_explicit_reset(tmp_path):
+    with running() as (server, client, _):
+        first = start_pilot(server, client, tmp_path).json()["recording"]
+        assert start_pilot(server, client, tmp_path, participant="P02").status_code == 409
+        assert client.get("/api/state").json()["recording"] == first
+        assert len(list(tmp_path.glob("*.jsonl"))) == 1
+        client.post("/api/reset", headers=HEADERS, json={}).raise_for_status()
+        second = start_pilot(server, client, tmp_path, participant="P02")
+        assert second.json()["recording"]["participant_id"] == "P02"
 
 
 def test_recorded_messages_are_not_duplicated_and_reset_closes_the_log(tmp_path):
@@ -261,7 +273,12 @@ def test_pilot_completion_requires_four_approved_meals_a_current_revision_and_sh
         session.view = planner_view(session.agent)
         finish["revision"] = session.view["revision"]
         assert client.post("/api/pilot/finish", headers=HEADERS, json=finish).status_code == 409
-        client.post("/api/view", headers=HEADERS, json={"view": "shopping"})
+        stale = {"view": "shopping", "revision": finish["revision"] - 1}
+        assert client.post("/api/view", headers=HEADERS, json=stale).status_code == 409
+        assert not client.get("/api/state").json()["pilot_can_finish"]
+        current = {"view": "shopping", "revision": finish["revision"]}
+        view = client.post("/api/view", headers=HEADERS, json=current)
+        assert view.json()["pilot_can_finish"]
         accepted = client.post("/api/pilot/finish", headers=HEADERS, json=finish)
         assert accepted.status_code == 200 and accepted.json()["pilot_finished"]
         assert accepted.json()["recording"]["ended"]

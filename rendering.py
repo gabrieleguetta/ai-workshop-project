@@ -211,9 +211,11 @@ def outputs(session: Session) -> str:
         if not recipe.instructions or not recipe.ingredients_complete:
             lines.append("Recipe details incomplete")
         lines.append(f"  {recipe.source.name}: {recipe.source.reference or recipe.id}")
-    shopping = shopping_list(session)
-    lines += [
-        "",
+    return "\n".join(lines) + "\n\n" + shopping_text(shopping_list(session))
+
+
+def shopping_text(shopping: ShoppingList) -> str:
+    lines = [
         "Shopping list"
         + " — "
         + ("complete" if shopping.complete else "PARTIAL: recipes or quantities missing"),

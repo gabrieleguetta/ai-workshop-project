@@ -21,11 +21,15 @@ from dotenv import load_dotenv
 from agent import Agent
 from checks import daily_checks, nutrition_ready, prices_ready
 from demo import DEMO_STEPS
-from providers import ProviderError, select_provider
+from providers import PILOT_CODEX_MODEL, ProviderError, select_provider
 from rendering import outputs, scope_text, shopping_list, summary, target_text
 from session_logging import (
+    DEFAULT_LAPTOP_ID,
     LAPTOP,
     PARTICIPANT,
+    PILOT_MEAL_COUNT,
+    PILOT_ORDERS,
+    PILOT_TIME_LIMIT_SECONDS,
     RecordingError,
     SessionLog,
     code_version,
@@ -111,7 +115,6 @@ class BrowserSession:
         self.requests: dict[str, str] = {}
         self.durations: list[float] = []
         self.task_started: Optional[float] = None
-        self.shopping_seen = False
         self.shopping_revision: Optional[int] = None
         self.pilot_finished = False
 
@@ -127,14 +130,27 @@ class BrowserSession:
                 if self.agent.recorder
                 else {"enabled": False},
                 "pilot_finished": self.pilot_finished,
-                "shopping_seen": self.shopping_seen
-                and self.shopping_revision == self.view["revision"],
+                "shopping_seen": self.shopping_revision == self.view["revision"],
+                "pilot_can_finish": self.can_finish_pilot(),
                 "metrics": {
                     "elapsed_seconds": round(self.touched - self.started, 1),
                     "messages_sent": sum(m["role"] == "user" for m in self.messages),
                     "response_seconds": list(self.durations),
                 },
             }
+
+    def can_finish_pilot(self) -> bool:
+        recorder = self.agent.recorder
+        return bool(
+            recorder
+            and not recorder.closed
+            and not recorder.failed
+            and not self.busy
+            and not self.closed
+            and self.view["complete"]
+            and len(self.view["meals"]) == PILOT_MEAL_COUNT
+            and self.shopping_revision == self.view["revision"]
+        )
 
     def finish(self, text: str) -> None:
         started = time.monotonic()
@@ -207,7 +223,7 @@ class PlannerServer(ThreadingHTTPServer):
         factory: Callable[[], Agent],
         provider: str,
         log_directory: Path = ROOT / "outputs/sessions",
-        laptop_id: str = "L01",
+        laptop_id: str = DEFAULT_LAPTOP_ID,
         recording_purpose: str = "pilot",
     ):
         self.factory = factory
@@ -393,7 +409,10 @@ class PlannerHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 16000:
+            if length <= 0:
+                self.respond({"error": "Send a JSON request body."}, 400)
+                return
+            if length > 16000:
                 self.respond({"error": "Please send a shorter message."}, 413)
                 return
             payload = json.loads(self.rfile.read(length))
@@ -414,18 +433,26 @@ class PlannerHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/pilot/start":
             participant = payload.get("participant_id", "")
-            order = payload.get("order", "A-B")
+            order = payload.get("order", PILOT_ORDERS[0])
             if (
                 payload.get("consent") is not True
                 or not isinstance(participant, str)
                 or not PARTICIPANT.fullmatch(participant)
-                or order not in ("A-B", "B-A")
+                or order not in PILOT_ORDERS
             ):
                 self.respond(
                     {"error": "Use an anonymous code such as P01 and confirm signed consent."}, 400
                 )
                 return
             with self.server.sessions_lock, session.lock:
+                if session.closed or (session.agent.recorder and not session.agent.recorder.closed):
+                    self.respond(
+                        {
+                            "error": "Finish the current pilot task or use New session to end it first."
+                        },
+                        409,
+                    )
+                    return
                 if session.busy:
                     self.respond(
                         {"error": "Wait for the current reply before starting a pilot task."}, 409
@@ -444,15 +471,19 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     self.server.recording_purpose,
                     code=self.server.build,
                 )
+                try:
+                    recorder.record(
+                        "message", {"role": "assistant", "turn_id": 0, "content": WELCOME}
+                    )
+                except RecordingError:
+                    recorder.close("start_failed")
+                    raise
                 agent.start_recording(recorder)
-                recording_error = session.close("replaced_by_pilot")
+                session.close("replaced_by_pilot")
                 self.server.sessions.pop(sid, None)
                 sid = secrets.token_urlsafe(32)
                 session = BrowserSession(agent)
                 self.server.sessions[sid] = session
-                if recording_error:
-                    session.error = "The previous recording was incomplete; review it before collecting participant data."
-                recorder.record("message", {"role": "assistant", "turn_id": 0, "content": WELCOME})
             self.respond(session.snapshot(), cookie=sid)
             return
         if path == "/api/view":
@@ -461,16 +492,19 @@ class PlannerHandler(BaseHTTPRequestHandler):
                 self.respond({"error": "Unknown plan view."}, 400)
                 return
             with session.lock:
+                revision = session.view["revision"]
+                if payload.get("revision", revision) != revision:
+                    self.respond({"error": "The plan changed. Open the current view again."}, 409)
+                    return
                 shown = view == "shopping" and bool(session.view["meals"])
-                session.shopping_seen = session.shopping_seen or shown
                 if shown:
-                    session.shopping_revision = session.view["revision"]
+                    session.shopping_revision = revision
                 if session.agent.recorder and not session.agent.recorder.closed:
                     session.agent.recorder.record(
                         "view_opened",
                         {
                             "view": view,
-                            "revision": session.view["revision"],
+                            "revision": revision,
                             "shopping_list_shown": shown,
                             "shopping_complete": session.view["shopping"]["complete"],
                         },
@@ -488,10 +522,7 @@ class PlannerHandler(BaseHTTPRequestHandler):
                 if (
                     payload.get("accept_menu") is not True
                     or payload.get("revision") != session.view["revision"]
-                    or not session.view["complete"]
-                    or len(session.view["meals"]) != 4
-                    or not session.shopping_seen
-                    or session.shopping_revision != session.view["revision"]
+                    or not session.can_finish_pilot()
                 ):
                     self.respond(
                         {
@@ -515,11 +546,11 @@ class PlannerHandler(BaseHTTPRequestHandler):
                             {
                                 "turn_id": turn.id,
                                 "revision": session.view["revision"],
-                                "meal_count": 4,
+                                "meal_count": PILOT_MEAL_COUNT,
                                 "shopping_list_shown": True,
                                 "shopping_complete": session.view["shopping"]["complete"],
                                 "duration_seconds": round(elapsed, 4),
-                                "within_15_minutes": elapsed <= 900,
+                                "within_15_minutes": elapsed <= PILOT_TIME_LIMIT_SECONDS,
                             },
                         ),
                         ("message", {"role": "assistant", "turn_id": turn.id, "content": message}),
@@ -588,7 +619,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--provider", choices=("codex", "openrouter", "auto"), default=None)
     parser.add_argument("--model", default=None)
-    parser.add_argument("--laptop-id", default=os.environ.get("PILOT_LAPTOP_ID", "L01"))
+    parser.add_argument("--laptop-id", default=os.environ.get("PILOT_LAPTOP_ID", DEFAULT_LAPTOP_ID))
     parser.add_argument(
         "--log-dir",
         type=Path,
@@ -600,15 +631,10 @@ def main() -> int:
     if not LAPTOP.fullmatch(args.laptop_id):
         parser.error("Use an anonymous laptop code such as L01.")
     selected_provider = args.provider or os.environ.get("PLANNER_PROVIDER", "auto")
-    openrouter = selected_provider == "openrouter" or (
-        selected_provider == "auto" and bool(os.environ.get("OPENROUTER_API_KEY"))
-    )
-    if args.model:
-        os.environ["OPENROUTER_MODEL" if openrouter else "CODEX_MODEL"] = args.model
-    elif not openrouter and not os.environ.get("CODEX_MODEL"):
-        os.environ["CODEX_MODEL"] = "gpt-6.1-sol"
     try:
-        provider = select_provider(selected_provider)
+        provider = select_provider(
+            selected_provider, model=args.model, codex_default=PILOT_CODEX_MODEL
+        )
         server = PlannerServer(
             ("127.0.0.1", args.port),
             lambda: Agent(provider, build_tools()),

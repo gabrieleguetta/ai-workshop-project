@@ -4,7 +4,7 @@ import json
 import threading
 
 import pytest
-from conftest import SuppliedTools, evidence, propose, ready
+from conftest import SuppliedTools, decision, evidence, propose, ready
 from test_agent_integration import ScriptedModel, action, contextual_decision
 
 from agent import Agent
@@ -169,19 +169,22 @@ def test_recording_cannot_be_attached_to_an_existing_conversation(tmp_path):
     log.close()
 
 
-def test_cli_recording_is_opt_in_and_contains_actual_messages(tmp_path):
+def test_cli_recording_is_opt_in_and_contains_actual_messages(tmp_path, monkeypatch):
     from main import main
     from providers import Response
 
     inputs = iter(["Hello", "exit"])
     output = []
     model = ScriptedModel([Response(message="Which day?", action="respond", arguments_json="{}")])
+    monkeypatch.setenv("PILOT_LAPTOP_ID", "L02")
     assert (
         main(
             [
                 "--record",
                 "--participant",
                 "P01",
+                "--order",
+                "B-A",
                 "--log-dir",
                 str(tmp_path),
                 "--recording-purpose",
@@ -199,6 +202,9 @@ def test_cli_recording_is_opt_in_and_contains_actual_messages(tmp_path):
     ]
     assert any(e["event"] == "message" and e["data"]["content"] == "Hello" for e in records)
     assert any(e["event"] == "message" and e["data"]["content"] == "Which day?" for e in records)
+    assert records[0]["data"]["laptop_id"] == "L02"
+    assert records[0]["data"]["order"] == "B-A"
+    assert records[0]["data"]["condition"] == "A"
     assert records[-1]["event"] == "session_ended"
 
 
@@ -222,6 +228,39 @@ def test_cli_does_not_accept_an_incomplete_pilot_task(tmp_path):
     ]
     assert not any(e["event"] == "task_accepted" for e in records)
     assert any(e["event"] == "control_rejected" for e in records)
+
+
+def test_cli_finish_uses_the_shopping_list_of_the_current_revision(tmp_path):
+    import time
+
+    from main import conversation
+    from rendering import shopping_list, shopping_text
+
+    def fail_after_change(_messages):
+        manager.state.revision += 1
+        raise ProviderError("Reply failed after the menu changed")
+
+    model = ScriptedModel([action("respond"), fail_after_change, action("respond")])
+    agent = Agent(model, SuppliedTools())
+    log = recorder(tmp_path)
+    agent.start_recording(log)
+    manager = ready(2, ("lunch", "dinner"), agent.manager.tools)
+    propose(manager)
+    decision(manager)
+    manager.apply("mode", {**evidence(manager, "Show together"), "mode": "together"})
+    propose(manager)
+    decision(manager)
+    agent.manager = manager
+    first_revision = manager.state.revision
+    inputs = iter(["Show my plan", "Change dinner", "/finish", "Show the new plan", "/finish"])
+    output = []
+    assert conversation(agent, lambda _: next(inputs), output.append, time.monotonic()) == 0
+    records = events(log)
+    views = [e["data"]["revision"] for e in records if e["event"] == "view_opened"]
+    assert views == [first_revision, first_revision + 1]
+    assert output.count(shopping_text(shopping_list(manager.state))) == 2
+    assert len([e for e in records if e["event"] == "control_rejected"]) == 1
+    assert [e["data"]["revision"] for e in records if e["event"] == "task_accepted"] == views[-1:]
 
 
 @pytest.mark.parametrize("value", [float("nan"), object()])

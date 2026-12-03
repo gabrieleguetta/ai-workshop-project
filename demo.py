@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import Optional, TypedDict
 
 from dotenv import load_dotenv
 
 from agent import Agent
-from providers import select_provider
+from providers import PILOT_CODEX_MODEL, select_provider
 from tools import build_tools
 
 
@@ -71,9 +70,10 @@ DEMO_STEPS: list[DemoStep] = [
 ]
 
 
-def rehearse(provider: str, model: str, paced: bool, directory: Path) -> dict:
-    os.environ["CODEX_MODEL"] = model
-    agent = Agent(select_provider(provider), build_tools())
+def rehearse(provider: str, model: Optional[str], paced: bool, directory: Path) -> dict:
+    agent = Agent(
+        select_provider(provider, model=model, codex_default=PILOT_CODEX_MODEL), build_tools()
+    )
     records: list[dict] = []
     started = time.monotonic()
     previous: dict = {}
@@ -130,7 +130,7 @@ def main() -> int:
     load_dotenv(Path(__file__).with_name(".env"), override=False)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", default="codex", choices=("codex", "openrouter", "auto"))
-    parser.add_argument("--model", default="gpt-6.1-sol")
+    parser.add_argument("--model")
     parser.add_argument("--paced", action="store_true", help="Rehearse the full 300-second slot")
     parser.add_argument("--output", type=Path, default=Path("outputs/rehearsals"))
     args = parser.parse_args()

@@ -18,6 +18,10 @@ from tools import MealDataRequest, MealTools, RecipeQuery
 ROOT = Path(__file__).parent
 PARTICIPANT = re.compile(r"P[0-9]{2,4}\Z")
 LAPTOP = re.compile(r"L[0-9]{2,4}\Z")
+DEFAULT_LAPTOP_ID = "L01"
+PILOT_ORDERS = ("A-B", "B-A")
+PILOT_MEAL_COUNT = 4
+PILOT_TIME_LIMIT_SECONDS = 15 * 60
 
 
 class RecordingError(RuntimeError):
@@ -48,9 +52,35 @@ def code_version() -> dict:
             ).returncode
             != 0
         )
-        return {"commit": result.stdout.strip(), "tracked_changes": dirty}
+        untracked = subprocess.run(
+            [
+                "git",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                "*.py",
+                "*.pyw",
+                "*.pyd",
+                "*.pth",
+                "*.js",
+                "*.html",
+                "*.css",
+                "data/*.csv",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            timeout=3,
+            check=True,
+        )
+        return {
+            "commit": result.stdout.strip(),
+            "tracked_changes": dirty,
+            "untracked_runtime_files": bool(untracked.stdout),
+        }
     except (OSError, subprocess.SubprocessError):
-        return {"commit": None, "tracked_changes": None}
+        return {"commit": None, "tracked_changes": None, "untracked_runtime_files": None}
 
 
 def known_secrets(provider) -> tuple[str, ...]:
@@ -78,7 +108,7 @@ class SessionLog:
     ):
         if not PARTICIPANT.fullmatch(participant_id) or not LAPTOP.fullmatch(laptop_id):
             raise ValueError("Use anonymous codes such as P01 and L01.")
-        if order not in ("A-B", "B-A"):
+        if order not in PILOT_ORDERS:
             raise ValueError("Study order must be A-B or B-A.")
         if purpose not in ("pilot", "validation", "preflight"):
             raise ValueError("Unknown recording purpose.")

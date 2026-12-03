@@ -1,8 +1,7 @@
 # Install and verify each pilot laptop
 
 Use the same fixed, reviewed release commit on every machine. A branch tip or a successful
-check on somebody else's laptop does not establish that this device is ready. The current work
-must complete Chrome validation and repository review before being marked a pilot release.
+check on somebody else's laptop does not establish that this device is ready.
 
 ## 1. Get the tested source
 
@@ -32,25 +31,26 @@ and TheMealDB. The local UI does not make the hosted model work offline.
 
 ## 3. Run a real preflight
 
-Give each physical laptop an anonymous code, such as L01 or L02:
+Set `PILOT_LAPTOP_ID` in the local `.env` to a distinct anonymous code on each physical laptop,
+such as L01 and L02. The launch script, CLI and preflight all use that setting by default.
 
 ```powershell
-.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --laptop-id L01 --expected-commit <agreed-full-sha>
+.venv\Scripts\python preflight.py --live --provider codex --model gpt-6.1-sol --expected-commit <agreed-full-sha>
 ```
 
 For OpenRouter, use `--provider openrouter`; `--model` can override its `.env` model. Do not put
 keys on the command line. A static run without `--live` explicitly reports that live services
 were not verified.
 
-Preflight checks Python/dependencies, the selected source commit, unchanged tracked files,
-ingredient tables, a real model response, a live recipe with estimates, and a flushed/readable
-JSONL recording. Reports are saved under ignored `outputs/preflight-*.json`. P00 preflight
+Preflight checks Python and dependencies, the source commit, unchanged tracked files, absence of
+untracked runtime files, ingredient tables, a real model response, a live recipe with estimates,
+and a flushed, readable JSONL recording. Reports are saved under ignored `outputs/preflight-*.json`. P00 preflight
 records are marked as non-participant data. Fix any FAIL before proceeding.
 
 ## 4. Check the actual browser workflow
 
 ```powershell
-.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol -LaptopId L01
+.\scripts\start_planner.ps1 -Provider codex -Model gpt-6.1-sol
 ```
 
 For OpenRouter use `-Provider openrouter` and the agreed model. Open the displayed localhost

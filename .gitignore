@@ -6,9 +6,9 @@ __pycache__/
 .env
 .env.*
 !.env.example
+outputs/
 *.pyc
 .coverage
 htmlcov/
 dist/
 *.egg-info/
-outputs/

@@ -1,8 +1,8 @@
 param(
     [int]$Port = 8765,
-    [ValidateSet('auto', 'codex', 'openrouter')][string]$Provider = 'auto',
+    [ValidateSet('auto', 'codex', 'openrouter')][string]$Provider,
     [string]$Model = '',
-    [string]$LaptopId = 'L01',
+    [string]$LaptopId,
     [string]$LogDirectory = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -14,8 +14,10 @@ if (-not (Test-Path -LiteralPath $plannerPython)) {
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location -LiteralPath $plannerRoot
-$plannerArguments = @('web_app.py', '--provider', $Provider, '--port', $Port, '--laptop-id', $LaptopId, '--open')
+$plannerArguments = @('web_app.py', '--port', $Port, '--open')
+if ($Provider) { $plannerArguments += @('--provider', $Provider) }
 if ($Model) { $plannerArguments += @('--model', $Model) }
+if ($LaptopId) { $plannerArguments += @('--laptop-id', $LaptopId) }
 if ($LogDirectory) { $plannerArguments += @('--log-dir', $LogDirectory) }
 & $plannerPython @plannerArguments
 exit $LASTEXITCODE

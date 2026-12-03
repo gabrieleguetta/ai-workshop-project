@@ -40,14 +40,16 @@ session and preserves the old file. An interrupted process may leave an unfinish
 the audit script reports that instead of calling it complete. An ended pilot task stays readable
 but cannot receive further messages. A new task receives a new session ID and file.
 
-## CLI recording
+## CLI recording for System A
 
 ```powershell
-.venv\Scripts\python main.py --provider codex --model gpt-6.1-sol --record --participant P01 --laptop-id L01
+.venv\Scripts\python main.py --provider codex --model gpt-6.1-sol --record --participant P01 --order A-B
 ```
 
-Enabling CLI recording confirms that consent was already obtained. `/finish` explicitly accepts
-the whole menu only after four meals are approved and the shopping list is displayed. `exit`,
+Enabling CLI recording confirms that consent was already obtained. Set the laptop code in `.env`
+and pass the participant's order using `--order A-B` or `--order B-A`. `/finish` explicitly accepts
+the whole menu after four meals are approved and the shopping list for the current menu revision
+has been displayed. `exit`,
 EOF, and Ctrl+C close the recording without claiming task success. Use `--recording-purpose
 validation --participant P00` for developer checks.
 
