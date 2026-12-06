@@ -1,4 +1,4 @@
-"""Small model adapters sharing one structured application action contract."""
+"""Model adapters for planner actions and plain conversation."""
 
 from __future__ import annotations
 
@@ -30,7 +30,11 @@ class Response(Model):
 class Provider(Protocol):
     name: str
 
-    def complete(self, messages: list[dict[str, str]]) -> Response: ...
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response: ...
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str: ...
 
 
 def parse_response(text: str) -> Response:
@@ -106,7 +110,9 @@ class OpenRouterProvider:
         self.client = client
         self.name = f"OpenRouter ({model})"
 
-    def complete(self, messages: list[dict[str, str]]) -> Response:
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response:
         body = {
             "model": self.model,
             "messages": messages,
@@ -119,9 +125,16 @@ class OpenRouterProvider:
                 },
             },
         }
+        return parse_response(self._content(body, timeout=timeout))
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str:
+        return self._content({"model": self.model, "messages": messages})
+
+    def _content(self, body: dict, *, timeout: Optional[float] = None) -> str:
+        request_timeout = self.timeout if timeout is None else min(self.timeout, timeout)
         try:
             if self.client is None:
-                with httpx.Client(timeout=self.timeout) as client:
+                with httpx.Client(timeout=request_timeout) as client:
                     response = client.post(
                         "https://openrouter.ai/api/v1/chat/completions",
                         headers={"Authorization": f"Bearer {self.key}"},
@@ -132,7 +145,7 @@ class OpenRouterProvider:
                     "https://openrouter.ai/api/v1/chat/completions",
                     headers={"Authorization": f"Bearer {self.key}"},
                     json=body,
-                    timeout=self.timeout,
+                    timeout=request_timeout,
                 )
         except httpx.TimeoutException:
             raise ProviderError("OpenRouter timed out. Please try again.") from None
@@ -149,14 +162,17 @@ class OpenRouterProvider:
             data = response.json()
             if "error" in data:
                 raise safe_failure(str(data["error"]), "OpenRouter", secret=self.key)
-            content = data["choices"][0]["message"]["content"]
-            if not isinstance(content, str):
+            message = data["choices"][0]["message"]
+            if message.get("tool_calls") or message.get("function_call"):
+                raise ProviderError("OpenRouter attempted an unsupported tool call.")
+            content = message["content"]
+            if not isinstance(content, str) or not content.strip():
                 raise ValueError("Missing content")
-        except (ValueError, KeyError, TypeError, IndexError):
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise ProviderError(
                 "OpenRouter returned a malformed response. Please try again."
             ) from None
-        return parse_response(content)
+        return content
 
 
 def codex_command() -> list[str]:
@@ -234,15 +250,39 @@ class CodexProvider:
         else:
             raise ProviderError("Codex login method is unrecognized. Check `codex login status`.")
 
-    def complete(self, messages: list[dict[str, str]]) -> Response:
-        # A new isolated directory and ephemeral thread for EVERY completion. The planner
-        # supplies all context; no coding thread, project config, or prior meal run is loaded.
+    def complete(
+        self, messages: list[dict[str, str]], *, timeout: Optional[float] = None
+    ) -> Response:
+        output = self._execute(
+            json.dumps(messages[1:], ensure_ascii=False),
+            messages[0]["content"],
+            structured=True,
+            timeout=timeout,
+        )
+        return parse_codex_events(output)
+
+    def complete_text(self, messages: list[dict[str, str]]) -> str:
+        transcript = "\n\n".join(f"{m['role'].capitalize()}:\n{m['content']}" for m in messages)
+        output = self._execute(
+            transcript,
+            "You are a plain chat assistant. Use the conversation to answer the last user message.",
+            structured=False,
+        )
+        return parse_codex_text(output)
+
+    def _execute(
+        self,
+        prompt: str,
+        instruction_text: str,
+        *,
+        structured: bool,
+        timeout: Optional[float] = None,
+    ) -> str:
+        # Each request uses a fresh isolated directory and ephemeral thread.
         with tempfile.TemporaryDirectory(prefix="nutrition-model-") as directory:
             root = Path(directory)
-            schema = root / "response.schema.json"
             instructions = root / "instructions.txt"
-            schema.write_text(json.dumps(Response.model_json_schema()), encoding="utf-8")
-            instructions.write_text(messages[0]["content"], encoding="utf-8")
+            instructions.write_text(instruction_text, encoding="utf-8")
             args = self.command + [
                 "exec",
                 "--ignore-user-config",
@@ -256,8 +296,6 @@ class CodexProvider:
                 "--json",
                 "--color",
                 "never",
-                "--output-schema",
-                str(schema),
                 "-c",
                 'approval_policy="never"',
                 "-c",
@@ -265,6 +303,10 @@ class CodexProvider:
                 "-c",
                 "model_instructions_file=" + json.dumps(str(instructions)),
             ]
+            if structured:
+                schema = root / "response.schema.json"
+                schema.write_text(json.dumps(Response.model_json_schema()), encoding="utf-8")
+                args += ["--output-schema", str(schema)]
             for feature in (
                 "shell_tool",
                 "apps",
@@ -293,13 +335,13 @@ class CodexProvider:
             try:
                 result = self.runner(
                     args,
-                    input=json.dumps(messages[1:], ensure_ascii=False),
+                    input=prompt,
                     cwd=directory,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
-                    timeout=self.timeout,
+                    timeout=self.timeout if timeout is None else min(self.timeout, timeout),
                     shell=False,
                     env=environment,
                 )
@@ -311,10 +353,14 @@ class CodexProvider:
                 ) from None
             if result.returncode:
                 raise safe_failure(result.stderr + result.stdout, "Codex", result.returncode)
-            return parse_codex_events(result.stdout)
+            return result.stdout
 
 
 def parse_codex_events(output: str) -> Response:
+    return parse_response(parse_codex_text(output))
+
+
+def parse_codex_text(output: str) -> str:
     final = None
     completed = False
     try:
@@ -329,28 +375,35 @@ def parse_codex_events(output: str) -> Response:
                 "command_execution",
                 "file_change",
                 "mcp_tool_call",
+                "dynamic_tool_call",
                 "web_search",
             ):
                 raise ProviderError(
-                    "Codex attempted an unsupported runtime tool. No planner action was applied."
+                    "Codex attempted an unsupported runtime tool. Please try again."
                 )
             if event.get("type") == "item.completed" and item.get("type") == "agent_message":
                 final = item.get("text")
             if event.get("type") == "turn.completed":
                 completed = True
-        if not final or not completed:
+        if not isinstance(final, str) or not final.strip() or not completed:
             raise ValueError("Missing completed response")
-        return parse_response(final)
+        return final
     except (ValueError, TypeError, AttributeError):
         raise ProviderError(
-            "Codex returned malformed/incomplete structured output. Please try again."
+            "Codex returned a malformed or incomplete response. Please try again."
         ) from None
+
+
+PILOT_CODEX_MODEL = "gpt-6.1-sol"
 
 
 def select_provider(
     provider: str = "auto",
     env: Optional[dict[str, str]] = None,
     codex_factory: Callable = CodexProvider,
+    *,
+    model: Optional[str] = None,
+    codex_default: str = "",
 ) -> Provider:
     config = os.environ if env is None else env
     if provider not in ("auto", "openrouter", "codex"):
@@ -363,6 +416,8 @@ def select_provider(
         raise ProviderError("PLANNER_TIMEOUT must be a number between 0 and 600 seconds.") from None
     if provider == "openrouter" or (provider == "auto" and config.get("OPENROUTER_API_KEY")):
         return OpenRouterProvider(
-            config.get("OPENROUTER_API_KEY", ""), config.get("OPENROUTER_MODEL", ""), timeout
+            config.get("OPENROUTER_API_KEY", ""),
+            model or config.get("OPENROUTER_MODEL", ""),
+            timeout,
         )
-    return codex_factory(model=config.get("CODEX_MODEL", ""), timeout=timeout)
+    return codex_factory(model=model or config.get("CODEX_MODEL") or codex_default, timeout=timeout)

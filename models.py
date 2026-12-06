@@ -201,6 +201,16 @@ class Check(Model):
     hard: bool = True
 
 
+class ModelEstimate(Model):
+    """Display-only alternatives for missing values on a retrieved recipe."""
+
+    ingredient_grams: dict[str, float] = Field(default_factory=dict)
+    total_kcal: Optional[float] = None
+    price: Optional[Price] = None
+    active_minutes: Optional[float] = None
+    total_minutes: Optional[float] = None
+
+
 class Meal(Model):
     slot_id: str
     name: str
@@ -214,6 +224,7 @@ class Meal(Model):
         default_factory=lambda: NutritionResult(status="not_connected")
     )
     prices: PriceResult = Field(default_factory=lambda: PriceResult(status="not_connected"))
+    model_estimate: Optional[ModelEstimate] = None
     checks: list[Check] = Field(default_factory=list)
     approved_version: Optional[int] = None
 

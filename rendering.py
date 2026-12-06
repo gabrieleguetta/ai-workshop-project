@@ -140,14 +140,17 @@ def menu(session: Session) -> str:
             lines.append("  " + meal.description)
         if meal.recipe:
             recipe = meal.recipe
-            times = [
-                f"{value:g} " + f"min {kind}"
-                for value, kind in (
-                    (recipe.active_minutes, "active"),
-                    (recipe.total_minutes, "total"),
+            estimate = meal.model_estimate
+            times = []
+            for field, kind in (("active_minutes", "active"), ("total_minutes", "total")):
+                source_time = (
+                    getattr(recipe, field) if recipe.timing_servings == slot.diners else None
                 )
-                if value is not None and recipe.timing_servings == slot.diners
-            ]
+                estimated_time = getattr(estimate, field) if estimate else None
+                if source_time is not None:
+                    times.append(f"{source_time:g} min {kind}")
+                elif estimated_time is not None:
+                    times.append(f"~{estimated_time:g} min {kind} (AI estimate)")
             lines.append("  " + ("; ".join(times) or "Time unavailable"))
         else:
             lines.append("  " + "Provisional suggestion; recipe and time pending integration")
@@ -171,6 +174,8 @@ def menu(session: Session) -> str:
                 + "all servings"
                 + (" (estimate)" if nutrition.estimated else "")
             )
+        elif meal.model_estimate and meal.model_estimate.total_kcal is not None:
+            lines.append(f"  ~{meal.model_estimate.total_kcal:g} kcal / all servings (AI estimate)")
         else:
             lines.append("  " + "Nutrition unavailable/incomplete")
         if prices_ready(meal) and price and price.amount is not None:
@@ -178,6 +183,15 @@ def menu(session: Session) -> str:
                 f"  {price.amount:g} {price.currency} ({price.basis}; "
                 f"{price.source.name}; {price.source.observed_at or 'date unknown'})"
                 + (" estimate" if price.estimated else "")
+            )
+        elif (
+            meal.model_estimate
+            and meal.model_estimate.price
+            and meal.model_estimate.price.amount is not None
+        ):
+            estimated_price = meal.model_estimate.price
+            lines.append(
+                f"  ~{estimated_price.amount:g} {estimated_price.currency} (AI estimate, ingredients used)"
             )
         else:
             lines.append("  " + "Cost unavailable/incomplete")
@@ -203,17 +217,27 @@ def outputs(session: Session) -> str:
             lines.append("Recipe details pending integration.")
             continue
         recipe = meal.recipe
-        lines += [
-            f"  - {i.name}: {i.quantity if i.quantity is not None else '?'} {i.unit} ({i.basis})"
-            for i in recipe.ingredients
-        ]
+        for index, ingredient in enumerate(recipe.ingredients):
+            guess = (
+                meal.model_estimate.ingredient_grams.get(str(index))
+                if meal.model_estimate
+                else None
+            )
+            if guess is not None:
+                quantity = f"~{guess:g} g (AI estimate)"
+            else:
+                amount = ingredient.quantity if ingredient.quantity is not None else "?"
+                quantity = f"{amount} {ingredient.unit} ({ingredient.basis})"
+            lines.append(f"  - {ingredient.name}: {quantity}")
         lines += [f"  {n}. {step}" for n, step in enumerate(recipe.instructions, 1)]
         if not recipe.instructions or not recipe.ingredients_complete:
             lines.append("Recipe details incomplete")
         lines.append(f"  {recipe.source.name}: {recipe.source.reference or recipe.id}")
-    shopping = shopping_list(session)
-    lines += [
-        "",
+    return "\n".join(lines) + "\n\n" + shopping_text(shopping_list(session))
+
+
+def shopping_text(shopping: ShoppingList) -> str:
+    lines = [
         "Shopping list"
         + " — "
         + ("complete" if shopping.complete else "PARTIAL: recipes or quantities missing"),

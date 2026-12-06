@@ -61,6 +61,17 @@ def test_provider_selection(provider, env, expected):
     assert selected.name == expected
 
 
+def test_model_override_applies_to_the_selected_provider():
+    env = {"OPENROUTER_API_KEY": "test-key", "OPENROUTER_MODEL": "configured", "CODEX_MODEL": ""}
+    openrouter = select_provider("auto", env, model="override", codex_default="codex-default")
+    assert openrouter.name == "OpenRouter (override)"
+    codex = select_provider(
+        "codex", env, codex_default="codex-default", codex_factory=SimpleNamespace
+    )
+    assert codex.model == "codex-default"
+    assert env["OPENROUTER_MODEL"] == "configured" and not env["CODEX_MODEL"]
+
+
 @pytest.mark.parametrize("env", [{}, {"OPENROUTER_API_KEY": "test-key"}])
 def test_explicit_openrouter_missing_setup_never_falls_back(env):
     with pytest.raises(ProviderError, match="OPENROUTER"):
@@ -85,6 +96,52 @@ def test_invalid_timeout_is_actionable(timeout):
 
 def test_structured_codex_jsonl_parsing():
     assert parse_codex_events(events()) == RESPONSE
+
+
+def test_codex_plain_text_uses_transcript_and_disables_tools_without_action_schema():
+    request = {}
+    answer = "First line.\nSecond line."
+
+    def run(args, **kwargs):
+        if args[-2:] == ["login", "status"]:
+            return result(stderr="Logged in using ChatGPT")
+        request.update(args=args, **kwargs)
+        return result(
+            stdout=json.dumps(
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "type": "agent_message",
+                        "text": answer,
+                    },
+                }
+            )
+            + '\n{"type":"turn.completed"}'
+        )
+
+    backend = CodexProvider(command=["test-codex"], runner=run)
+    messages = [
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hi"},
+        {"role": "user", "content": "Can you help?"},
+    ]
+    assert backend.complete_text(messages) == answer
+    assert request["input"] == "User:\nHello\n\nAssistant:\nHi\n\nUser:\nCan you help?"
+    args = request["args"]
+    assert "--output-schema" not in args
+    assert "features.shell_tool=false" in args and 'web_search="disabled"' in args
+
+
+def test_openrouter_plain_text_sends_model_and_visible_messages_only():
+    messages = [{"role": "user", "content": "Hello"}]
+
+    def handler(request):
+        assert json.loads(request.content) == {"model": "plain-model", "messages": messages}
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Plain text."}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenRouterProvider("test-key", "plain-model", client=client)
+        assert provider.complete_text(messages) == "Plain text."
 
 
 @pytest.mark.parametrize(

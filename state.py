@@ -23,7 +23,10 @@ from models import (
     Slot,
     Turn,
 )
+from providers import Provider
+from recipe_fallback import estimate_missing_recipe_data
 from rendering import menu, outputs, summary
+from session_logging import RecordingError, SessionLog
 from tools import MealDataRequest, MealTools, RecipeQuery, scale_recipe
 
 
@@ -93,9 +96,11 @@ ACTION_MODELS: dict[str, type[Model]] = {
 
 
 class StateManager:
-    def __init__(self, tools: MealTools):
+    def __init__(self, tools: MealTools, *, estimate_provider: Optional[Provider] = None):
         self.state = Session()
         self.tools = tools
+        self.estimate_provider = estimate_provider
+        self.recorder: Optional[SessionLog] = None
 
     def add_turn(self, text: str) -> Turn:
         turn = Turn(id=len(self.state.turns) + 1, text=text)
@@ -115,6 +120,8 @@ class StateManager:
 
     def apply(self, name: str, arguments: dict) -> tuple[str, bool]:
         """Return (user-visible result, must return control to user). Roll back on rejection."""
+        if self.recorder:
+            self.recorder.ensure_open()
         before = self.state.model_copy(deep=True)
         try:
             if name == "summary":
@@ -130,6 +137,46 @@ class StateManager:
                 raise TransitionError("Unknown action")
             recheck(self.state)
             self.update_stage()
+            if self.recorder:
+                s = self.state
+                events = [
+                    (
+                        "action_accepted",
+                        {
+                            "action": name,
+                            "arguments": arguments,
+                            "turn_id": s.turns[-1].id,
+                            "revision": s.revision,
+                            "requirements_revision": s.requirements_version,
+                        },
+                    )
+                ]
+                for approval in s.approvals[len(before.approvals) :]:
+                    events.append(
+                        (
+                            "approval",
+                            {
+                                **approval.model_dump(),
+                                "kind": before.pending.kind if before.pending else "replacement",
+                            },
+                        )
+                    )
+                if before.meals != s.meals or before.slots != s.slots:
+                    events.append(
+                        (
+                            "menu_version",
+                            {
+                                "revision": s.revision,
+                                "requirements_revision": s.requirements_version,
+                                "slots": [slot.model_dump() for slot in s.slots],
+                                "meals": {
+                                    key: {**meal.model_dump(), "approved": meal.approved}
+                                    for key, meal in s.meals.items()
+                                },
+                            },
+                        )
+                    )
+                self.recorder.record_many(events)
             return result
         except (ValueError, TypeError, KeyError, AttributeError):
             self.state = before
@@ -418,6 +465,8 @@ class StateManager:
             try:
                 raw = getattr(self.tools, name)(request.model_copy(deep=True))
                 value = model.model_validate(raw)
+            except RecordingError:
+                raise
             except Exception:
                 value = model(status="error")
             setattr(meal, attr, value)
@@ -445,6 +494,8 @@ class StateManager:
             result = RecipeResult.model_validate(
                 self.tools.search_recipes(query.model_copy(deep=True))
             )
+        except RecordingError:
+            raise
         except Exception:
             result = RecipeResult(status="error")
         meal.recipe_status = result.status
@@ -501,6 +552,14 @@ class StateManager:
         was_approved = {key: s.meals[key].approved for key in keys if key in s.meals}
         for dish in action.dishes:
             s.meals[dish.slot_id] = self.develop(dish)
+        if self.estimate_provider is not None:
+            estimate_missing_recipe_data(
+                self.estimate_provider,
+                self.tools,
+                [s.meals[dish.slot_id] for dish in action.dishes],
+                self.recorder,
+                s.turns[-1].id if s.turns else None,
+            )
         s.revision += 1
         recheck(s)
         s.replacement = None
