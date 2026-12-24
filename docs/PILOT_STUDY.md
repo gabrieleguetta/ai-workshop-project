@@ -49,8 +49,8 @@ are evidence of the checks they ran, not a claim that another laptop or the brow
    do not force a correction merely to produce a nonzero correction-uptake score.
 6. They inspect recipes and open the **current** shopping list. After a recipe change, reopen
    the list so the recorded view corresponds to the updated menu.
-7. After approving four meals and opening the current shopping list, the participant writes that
-   they accept the whole menu. The facilitator records that message as the end of the task.
+7. After reviewing all four meals, the participant clicks **Accept menu** to finish. The recorder
+   captures the current menu revision and elapsed time. Stop the task at 15 minutes.
 8. Download the recording and plan if needed. Start a new session for the next task/participant.
    Reset clears working state but retains the recording. Logs never restore old preferences.
 
@@ -59,8 +59,8 @@ Use a separate log folder for rehearsals. Exclude rehearsals and preflight recor
 ## System B and observation records
 
 Choose **Plain chat** in the mode selector before starting a fresh recorded task. It uses the same
-configured model and sends only the conversation to it. Type final whole-menu acceptance in the
-chat after the shopping list is shown, then export the recording and start a new session. Use the
+configured model and sends only the conversation to it. Click **Accept menu** and confirm that
+the latest proposal contains two days of lunch and dinner, then export the recording and start a new session. Use the
 consented screen recording as specified in the study plan.
 The observer confirms the accepted menu and shopping list from the transcript and screen recording.
 Use docs/pilot_observations.csv as the
@@ -70,8 +70,8 @@ blank template; save completed copies under ignored outputs/pilot/, not over the
 
 The JSONL records contain UTC timestamps, a session ID, sequence numbers, laptop and participant
 codes, model/provider, code version, messages, logical tool calls, model/turn timings, accepted
-approvals, and menu snapshots. Explicit task acceptance and shopping-list views support the
-four-meal/15-minute completion definition. Logging details are in SESSION_LOGGING.md.
+approvals, and menu snapshots. Score acceptance of four meals within 15 minutes as completion.
+Track shopping list views separately. Logging details are in SESSION_LOGGING.md.
 
 The summary script audits sequence/completeness and computes observed timing/count metrics.
 Constraint violations, correction uptake, and priority alignment still need the agreed human/LLM

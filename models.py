@@ -166,11 +166,13 @@ class Requirements(Model):
     exclusions: list[str] = Field(default_factory=list)
     cuisines: Optional[list[str]] = None
     favorites: Optional[list[str]] = None
+    priorities: Optional[list[str]] = None
     time_answered: bool = False
     calories_answered: bool = False
     budget_answered: bool = False
     variety_answered: bool = False
     repeat_dishes: Optional[bool] = None
+    max_occurrences_per_dish: Optional[int] = Field(default=None, ge=1)
     leftovers: Optional[bool] = None
     batch_cooking: Optional[bool] = None
     targets: list[Target] = Field(default_factory=list)
@@ -183,15 +185,7 @@ class Requirements(Model):
         return self
 
     def missing(self) -> list[str]:
-        return [
-            key
-            for key in ("allergies", "dietary", "dislikes", "cuisines", "favorites")
-            if getattr(self, key) is None
-        ] + [
-            key
-            for key in ("time", "calories", "budget", "variety")
-            if not getattr(self, key + "_answered")
-        ]
+        return [key for key in ("allergies", "dietary", "dislikes") if getattr(self, key) is None]
 
 
 class Check(Model):
@@ -264,6 +258,7 @@ class Replacement(Model):
 
 
 class Session(Model):
+    language: Literal["en", "he"] = "en"
     stage: str = "collect"
     slots: list[Slot] = Field(default_factory=list)
     requirements: Requirements = Field(default_factory=Requirements)

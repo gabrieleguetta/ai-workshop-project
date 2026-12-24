@@ -208,3 +208,17 @@ def test_summary_is_shown_by_code_when_model_only_claims_it():
     agent.manager.update_stage()
     text = agent.reply("Done, those are all my answers")
     assert "Planning summary" in text and agent.manager.state.pending.kind == "summary"
+
+
+def test_stated_budget_ambiguity_can_be_clarified_before_summary():
+    agent = Agent(
+        ScriptedModel(
+            [Response(action="clarify", arguments_json="{}", message="Is that in shekels?")]
+        ),
+        DisconnectedTools(),
+    )
+    agent.manager = ready(1)
+    agent.manager.state.summary_approved = None
+    agent.manager.update_stage()
+    assert agent.reply("Our budget is 50") == "Is that in shekels?"
+    assert agent.manager.state.pending is None

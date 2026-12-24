@@ -144,11 +144,13 @@ def ready(days=2, labels=("dinner",), tools=None):
                 "dislikes": [],
                 "cuisines": [],
                 "favorites": ["soup"],
+                "priorities": ["taste"],
                 "time_answered": True,
                 "calories_answered": True,
                 "budget_answered": True,
                 "variety_answered": True,
                 "repeat_dishes": True,
+                "max_occurrences_per_dish": None,
             },
         },
     )

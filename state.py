@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Literal, Optional
 
 from pydantic import Field
 
-from checks import applies, daily_checks, recheck
+from checks import applies, check_meal, daily_checks, dish_key, recheck, repetition_limit
 from models import (
     Approval,
     Meal,
@@ -105,7 +106,14 @@ class StateManager:
     def add_turn(self, text: str) -> Turn:
         turn = Turn(id=len(self.state.turns) + 1, text=text)
         self.state.turns.append(turn)
+        if any("\u05d0" <= char <= "\u05ea" for char in text):
+            self.state.language = "he"
+        elif any(char.isalpha() for char in text):
+            self.state.language = "en"
         return turn
+
+    def say(self, english: str, hebrew: str) -> str:
+        return hebrew if self.state.language == "he" else english
 
     def evidence(self, action: Evidence) -> None:
         if not self.state.turns or action.turn_id != self.state.turns[-1].id:
@@ -176,6 +184,58 @@ class StateManager:
                             },
                         )
                     )
+                if before.turns and before.meals:
+                    if name in ("requirements", "preference", "framework"):
+                        changed_fields = [
+                            key
+                            for key in type(s.requirements).model_fields
+                            if getattr(before.requirements, key) != getattr(s.requirements, key)
+                        ]
+                        if before.preferences != s.preferences:
+                            changed_fields.append("preferences")
+                        if before.slots != s.slots:
+                            changed_fields.append("slots")
+                        events.append(
+                            (
+                                "correction_outcome",
+                                {
+                                    "turn_id": s.turns[-1].id,
+                                    "action": name,
+                                    "status": "recorded" if changed_fields else "not_applied",
+                                    "changed_fields": changed_fields,
+                                    "revision": s.revision,
+                                },
+                            )
+                        )
+                    elif name == "propose" and before.replacement:
+                        for key in before.replacement.meals:
+                            old, new = before.meals[key], s.meals[key]
+                            conflicts = [
+                                c.name for c in new.checks if c.hard and c.outcome == "fails"
+                            ]
+                            events.append(
+                                (
+                                    "correction_outcome",
+                                    {
+                                        "turn_id": before.replacement.turn_id,
+                                        "action": "replace_meal",
+                                        "status": (
+                                            "conflict"
+                                            if conflicts
+                                            else "not_applied"
+                                            if dish_key(old.name) == dish_key(new.name)
+                                            else "approved"
+                                            if new.approved
+                                            else "draft"
+                                        ),
+                                        "slot_id": key,
+                                        "before": old.name,
+                                        "after": new.name,
+                                        "conflicts": conflicts,
+                                        "revision": s.revision,
+                                    },
+                                )
+                            )
                 self.recorder.record_many(events)
             return result
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -209,7 +269,10 @@ class StateManager:
             return (
                 self.affected_text(affected)
                 + "\n"
-                + "Should we revisit these earlier meals too? They have not been changed.",
+                + self.say(
+                    "Should we revisit these earlier meals too? They have not been changed.",
+                    "לעדכן גם את הארוחות הקודמות האלה? הן עדיין כפי שנבחרו.",
+                ),
                 True,
             )
         return "Requirements updated", False
@@ -260,7 +323,7 @@ class StateManager:
         changed_targets = [t for t in s.requirements.targets if t not in updated.targets]
         changed_targets += [t for t in updated.targets if t not in s.requirements.targets]
         s.requirements = updated
-        for key in patch:
+        for key in changed:
             s.requirement_turns[key] = action.turn_id
         substantive = {key for key in changed if not key.endswith("_answered") and key != "targets"}
         affected = [
@@ -273,7 +336,10 @@ class StateManager:
     def on_preference(self, action: PreferenceAction) -> tuple[str, bool]:
         s = self.state
         if action.scope is None:
-            return "Does that apply generally, or just to this day/meal?", True
+            return self.say(
+                "Does that apply generally, or just to this day/meal?",
+                "זה חל על כל התפריט או רק על היום או הארוחה הזאת?",
+            ), True
         self.validate_scope(action.scope)
         previous = next((p for p in s.preferences if p.id == action.id), None)
         if previous and all(
@@ -304,7 +370,10 @@ class StateManager:
         if s.summary_approved == s.requirements_version:
             return "The current summary is already approved", False
         self.pending("summary")
-        return summary(s) + "\n" + "Is this correct, or would you like to change anything?", True
+        return summary(s) + "\n" + self.say(
+            "Is this correct, or would you like to add or change anything?",
+            "האם זה נכון, או שתרצה להוסיף או לשנות משהו?",
+        ), True
 
     def affected_text(self, keys) -> str:
         s = self.state
@@ -352,7 +421,10 @@ class StateManager:
         s.pending = None
         if action.decision == "reject":
             s.replacement = None
-            message = "Kept the current choices. What would you like to change or plan next?"
+            message = self.say(
+                "Kept the current choices. What would you like to change or plan next?",
+                "הבחירות נשארו כפי שהן. מה תרצה לשנות או לתכנן עכשיו?",
+            )
             if pending.kind in ("revisit", "replacement"):
                 message += "\n" + (outputs(s) if self.complete() else menu(s))
             return message, True
@@ -367,14 +439,20 @@ class StateManager:
             if self.complete():
                 return outputs(s), True
             if s.mode is None and len(self.days()) > 1:
-                return "Continue one day at a time, or see the remaining days together?", True
+                return self.say(
+                    "Continue one day at a time, or see the remaining days together?",
+                    "להמשיך יום אחר יום, או להציג את כל הימים הנותרים יחד?",
+                ), True
             return "Menu selection approved; technical checks remain separate", False
         if pending.kind == "revisit":
             self.pending("replacement", pending.meals)
             return (
                 self.affected_text(pending.meals)
                 + "\n"
-                + "What should replace these meals, or may I choose replacements for this list?",
+                + self.say(
+                    "What should replace these meals, or may I choose replacements for this list?",
+                    "מה להציע במקום הארוחות האלה, או שאוכל לבחור עבורך?",
+                ),
                 True,
             )
         if action.decision == "choose":
@@ -471,7 +549,7 @@ class StateManager:
                 value = model(status="error")
             setattr(meal, attr, value)
 
-    def develop(self, dish: Dish) -> Meal:
+    def develop(self, dish: Dish, other_names: Counter, *, exact_choice: bool = False) -> Meal:
         s = self.state
         slot = self.slot(dish.slot_id)
         old = s.meals.get(slot.id)
@@ -505,12 +583,44 @@ class StateManager:
             ]
             if not candidates:
                 raise TransitionError("Selected recipe ID was not returned by the recipe tool")
-            meal.source_recipe = candidates[0].model_copy(deep=True)
-            meal.recipe = scale_recipe(meal.source_recipe, slot.diners)
-            if meal.recipe.name.casefold() != dish.name.casefold():
-                # The model wrote its description for the dish it asked for, not this recipe.
-                meal.description = f"Closest recipe found for the requested “{dish.name}”."
-            meal.name = meal.recipe.name
+            limit = repetition_limit(s)
+
+            def repeats(recipe):
+                return limit is not None and other_names[dish_key(recipe.name)] >= limit
+
+            if not exact_choice:
+                candidates.sort(key=repeats)
+            for recipe in candidates:
+                exact_match = dish_key(recipe.name) == dish_key(dish.name)
+                if exact_choice and not exact_match:
+                    continue
+                if repeats(recipe) and not exact_match:
+                    continue
+                tags = dish.tags if exact_match else []
+                candidate = meal.model_copy(
+                    update={"name": recipe.name, "recipe": recipe, "tags": tags}
+                )
+                if not exact_choice and any(
+                    c.outcome == "fails" and (c.hard or c.name == "dislikes")
+                    for c in check_meal(s, candidate, slot)
+                ):
+                    continue
+                meal.source_recipe = recipe.model_copy(deep=True)
+                meal.recipe = scale_recipe(meal.source_recipe, slot.diners)
+                meal.tags = tags
+                if not exact_match:
+                    meal.description = self.say(
+                        f"Closest suitable recipe found for “{dish.name}”.",
+                        f"המתכון המתאים הקרוב ביותר ל־{dish.name}.",
+                    )
+                meal.name = recipe.name
+                break
+            if meal.recipe is None:
+                meal.recipe_status = "not_found"
+                meal.description = self.say(
+                    "No compatible recipe was found for this dish.",
+                    "לא נמצא מתכון מתאים למנה הזאת.",
+                )
         self.derived(meal, slot)
         return meal
 
@@ -550,8 +660,11 @@ class StateManager:
                 )
         previous = {key: s.meals[key].name for key in keys if key in s.meals}
         was_approved = {key: s.meals[key].approved for key in keys if key in s.meals}
+        other_names = Counter(dish_key(m.name) for key, m in s.meals.items() if key not in keys)
         for dish in action.dishes:
-            s.meals[dish.slot_id] = self.develop(dish)
+            meal = self.develop(dish, other_names, exact_choice=bool(grant and not grant.delegated))
+            s.meals[dish.slot_id] = meal
+            other_names[dish_key(meal.name)] += 1
         if self.estimate_provider is not None:
             estimate_missing_recipe_data(
                 self.estimate_provider,
@@ -597,9 +710,10 @@ class StateManager:
                     outputs(s) if self.complete() else menu(s)
                 ), True
         self.pending("menu", {key: s.meals[key].version for key in keys})
-        return "\n".join(changes) + "\n" + menu(
-            s
-        ) + "\n" + "What suits you, and what would you change? You can approve this proposal.", True
+        return "\n".join(changes) + "\n" + menu(s) + "\n" + self.say(
+            "What suits you, and what would you change? You can approve this proposal.",
+            "מה מתאים לך ומה תרצה לשנות? אפשר גם לאשר את ההצעה.",
+        ), True
 
     def update_stage(self) -> None:
         s = self.state

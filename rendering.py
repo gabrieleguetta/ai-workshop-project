@@ -88,52 +88,80 @@ def shopping_list(session: Session) -> ShoppingList:
 
 def summary(session: Session) -> str:
     requirements = session.requirements
-    lines = ["Planning summary" + f" v{session.requirements_version}"]
+    he = session.language == "he"
+    labels = {
+        "allergies": "אלרגיות",
+        "dietary": "מגבלות תזונה",
+        "dislikes": "מאכלים לא אהובים",
+        "exclusions": "מרכיבים להימנע מהם",
+        "cuisines": "מטבחים מועדפים",
+        "favorites": "מאכלים מועדפים",
+        "priorities": "סדר עדיפויות",
+        "repeat_dishes": "מנות חוזרות",
+        "leftovers": "שאריות",
+        "batch_cooking": "בישול מראש",
+    }
+    title = "סיכום התכנון" if he else "Planning summary"
+    lines = [f"{title} v{session.requirements_version}"]
     lines += [
         f"- {s.day} / {s.label}: {s.diners} "
-        + "diners"
+        + ("סועדים" if he else "diners")
         + (f"; {s.circumstances}" if s.circumstances else "")
         for s in session.slots
     ]
-    for name in ("allergies", "dietary", "dislikes", "exclusions", "cuisines", "favorites"):
+    for name in (
+        "allergies",
+        "dietary",
+        "dislikes",
+        "exclusions",
+        "cuisines",
+        "favorites",
+        "priorities",
+    ):
         values = getattr(requirements, name)
+        if values is None:
+            continue
         lines.append(
-            f"- {name}: "
-            + (
-                ", ".join(values)
-                if values
-                else ("none specified" if values == [] else "unanswered")
-            )
+            f"- {labels[name] if he else name}: "
+            + (", ".join(values) if values else ("אין" if he else "none specified"))
         )
     for target in requirements.targets:
         lines.append("- " + target_text(session, target))
 
     def yes_no(value):
-        return "yes" if value else "no"
+        return ("כן" if value else "לא") if he else ("yes" if value else "no")
 
     for key in ("repeat_dishes", "leftovers", "batch_cooking"):
         value = getattr(requirements, key)
         if value is not None:
-            lines.append(f"- {key}: {yes_no(value)}")
+            lines.append(f"- {labels[key] if he else key}: {yes_no(value)}")
+    if requirements.max_occurrences_per_dish is not None:
+        limit_label = "מספר הופעות מרבי למנה" if he else "maximum occurrences per dish"
+        lines.append(f"- {limit_label}: {requirements.max_occurrences_per_dish}")
     for pref in session.preferences:
         if pref.active:
             lines.append(f"- {pref.text} ({scope_text(session, pref.scope)})")
-    for kind in ("calories", "budget", "time"):
-        if not any(t.kind == kind for t in requirements.targets):
-            lines.append(f"- {kind}: no target")
+    if he:
+        lines.append("אפשר להוסיף העדפות, יעדי קלוריות, תקציב או זמן הכנה.")
     return "\n".join(lines)
 
 
 def menu(session: Session) -> str:
-    lines = ["Current menu" + f" — v{session.revision}"]
+    he = session.language == "he"
+    title = "התפריט הנוכחי" if he else "Current menu"
+    lines = [f"{title} — v{session.revision}"]
     for slot in session.slots:
         meal = session.meals.get(slot.id)
         if meal is None:
             continue
-        approved = "approved" if meal.approved else "draft"
+        approved = (
+            ("אושר" if meal.approved else "טיוטה")
+            if he
+            else ("approved" if meal.approved else "draft")
+        )
         lines.append(
             f"- {slot.day} / {slot.label}: {meal.name} — {slot.diners} "
-            + "servings"
+            + ("מנות" if he else "servings")
             + f" [{approved}; {slot.id} v{meal.version}]"
         )
         if meal.description:
@@ -151,9 +179,18 @@ def menu(session: Session) -> str:
                     times.append(f"{source_time:g} min {kind}")
                 elif estimated_time is not None:
                     times.append(f"~{estimated_time:g} min {kind} (AI estimate)")
-            lines.append("  " + ("; ".join(times) or "Time unavailable"))
+            lines.append(
+                "  " + ("; ".join(times) or ("זמן הכנה לא ידוע" if he else "Time unavailable"))
+            )
         else:
-            lines.append("  " + "Provisional suggestion; recipe and time pending integration")
+            lines.append(
+                "  "
+                + (
+                    "הצעה ראשונית. פרטי המתכון וזמן ההכנה אינם זמינים."
+                    if he
+                    else "Provisional suggestion; recipe and time pending integration"
+                )
+            )
         nutrition, price = meal.nutrition.total, meal.prices.total
         if (
             nutrition_ready(meal)
@@ -177,7 +214,7 @@ def menu(session: Session) -> str:
         elif meal.model_estimate and meal.model_estimate.total_kcal is not None:
             lines.append(f"  ~{meal.model_estimate.total_kcal:g} kcal / all servings (AI estimate)")
         else:
-            lines.append("  " + "Nutrition unavailable/incomplete")
+            lines.append("  " + ("מידע תזונתי חסר" if he else "Nutrition unavailable/incomplete"))
         if prices_ready(meal) and price and price.amount is not None:
             lines.append(
                 f"  {price.amount:g} {price.currency} ({price.basis}; "
@@ -194,12 +231,16 @@ def menu(session: Session) -> str:
                 f"  ~{estimated_price.amount:g} {estimated_price.currency} (AI estimate, ingredients used)"
             )
         else:
-            lines.append("  " + "Cost unavailable/incomplete")
+            lines.append("  " + ("מידע על עלות חסר" if he else "Cost unavailable/incomplete"))
         for check in meal.checks:
             if check.outcome == "fails":
-                lines.append("  " + "Conflict" + ": " + check_text(session, check))
+                lines.append(
+                    "  " + ("חריגה" if he else "Conflict") + ": " + check_text(session, check)
+                )
         if any(check.outcome == "cannot_verify" for check in meal.checks):
-            lines.append("  " + "Technical verification pending")
+            lines.append(
+                "  " + ("חלק מהפרטים טרם אומתו" if he else "Technical verification pending")
+            )
     for day, checks in daily_checks(session).items():
         for check in checks:
             lines.append(f"  {day}: " + check_text(session, check))
@@ -207,14 +248,17 @@ def menu(session: Session) -> str:
 
 
 def outputs(session: Session) -> str:
-    lines = [menu(session), "", "Recipes"]
+    he = session.language == "he"
+    lines = [menu(session), "", "מתכונים" if he else "Recipes"]
     for slot in session.slots:
         meal = session.meals.get(slot.id)
         if meal is None:
             continue
         lines.append(f"{slot.day} / {slot.label}: {meal.name}")
         if meal.recipe is None:
-            lines.append("Recipe details pending integration.")
+            lines.append(
+                "פרטי המתכון אינם זמינים." if he else "Recipe details pending integration."
+            )
             continue
         recipe = meal.recipe
         for index, ingredient in enumerate(recipe.ingredients):
@@ -231,17 +275,19 @@ def outputs(session: Session) -> str:
             lines.append(f"  - {ingredient.name}: {quantity}")
         lines += [f"  {n}. {step}" for n, step in enumerate(recipe.instructions, 1)]
         if not recipe.instructions or not recipe.ingredients_complete:
-            lines.append("Recipe details incomplete")
+            lines.append("פרטי המתכון חלקיים" if he else "Recipe details incomplete")
         lines.append(f"  {recipe.source.name}: {recipe.source.reference or recipe.id}")
-    return "\n".join(lines) + "\n\n" + shopping_text(shopping_list(session))
+    return "\n".join(lines) + "\n\n" + shopping_text(shopping_list(session), hebrew=he)
 
 
-def shopping_text(shopping: ShoppingList) -> str:
+def shopping_text(shopping: ShoppingList, *, hebrew: bool = False) -> str:
     lines = [
         "Shopping list"
         + " — "
         + ("complete" if shopping.complete else "PARTIAL: recipes or quantities missing"),
     ]
+    if hebrew:
+        lines = ["רשימת קניות — " + ("מלאה" if shopping.complete else "חלקית. נתוני מתכון חסרים")]
     lines += [
         f"- {name}: {amount:g} {unit} ({basis})" for name, amount, unit, basis in shopping.items
     ]

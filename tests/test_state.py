@@ -102,6 +102,27 @@ def test_summary_approval_requires_new_actual_user_turn():
     assert manager.state.summary_approved == manager.state.requirements_version
 
 
+def test_priority_can_change_mid_session_and_is_sent_to_recipe_search(supplied):
+    manager = ready(1, tools=supplied)
+    old_version = manager.state.requirements_version
+    manager.add_turn("Cost matters more than taste now")
+    manager.apply(
+        "requirements",
+        {
+            "turn_id": manager.state.turns[-1].id,
+            "quote": manager.state.turns[-1].text,
+            "answers": {"priorities": ["cost", "taste"]},
+        },
+    )
+    assert manager.state.requirements_version == old_version + 1
+    assert manager.state.summary_approved is None
+    shown, stop = manager.apply("summary", {})
+    assert stop and "- priorities: cost, taste" in shown
+    decision(manager, text="Yes, use those priorities")
+    propose(manager)
+    assert supplied.calls[0][1].requirements.priorities == ["cost", "taste"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
