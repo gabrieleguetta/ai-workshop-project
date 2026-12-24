@@ -166,11 +166,13 @@ class Requirements(Model):
     exclusions: list[str] = Field(default_factory=list)
     cuisines: Optional[list[str]] = None
     favorites: Optional[list[str]] = None
+    priorities: Optional[list[str]] = None
     time_answered: bool = False
     calories_answered: bool = False
     budget_answered: bool = False
     variety_answered: bool = False
     repeat_dishes: Optional[bool] = None
+    max_occurrences_per_dish: Optional[int] = Field(default=None, ge=1)
     leftovers: Optional[bool] = None
     batch_cooking: Optional[bool] = None
     targets: list[Target] = Field(default_factory=list)
@@ -185,7 +187,7 @@ class Requirements(Model):
     def missing(self) -> list[str]:
         return [
             key
-            for key in ("allergies", "dietary", "dislikes", "cuisines", "favorites")
+            for key in ("allergies", "dietary", "dislikes", "cuisines", "favorites", "priorities")
             if getattr(self, key) is None
         ] + [
             key

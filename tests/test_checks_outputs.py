@@ -195,6 +195,25 @@ def test_approximate_targets_report_value_without_inventing_tolerance():
     assert not result.hard and "450" in result.detail and "500" in result.detail
 
 
+@pytest.mark.parametrize(
+    "data,expected", [(450, "passes"), (550, "passes"), (449, "fails"), (551, "fails")]
+)
+def test_approximate_target_uses_explicit_ten_percent_tolerance(data, expected):
+    result = target_check(
+        target("calories", interpretation="approximate", low=500, high=None), data, True
+    )
+    assert result.outcome == expected and not result.hard and "±10%" in result.detail
+
+
+def test_user_defined_per_dish_occurrence_cap_is_checked(supplied):
+    manager = ready(1, ("lunch", "dinner", "snack"), supplied)
+    manager.state.requirements.max_occurrences_per_dish = 2
+    propose(manager)
+    for meal in manager.state.meals.values():
+        variety = next(check for check in meal.checks if check.name == "variety")
+        assert variety.outcome == "fails" and "limit is 2" in variety.detail
+
+
 def test_generic_recipe_cannot_establish_package_allergy_safety(supplied):
     manager = ready(1, tools=supplied)
     manager.state.requirements.allergies = ["nuts"]

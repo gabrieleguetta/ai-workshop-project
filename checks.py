@@ -58,11 +58,18 @@ def target_check(target: Target, value: Optional[float], complete: bool) -> Chec
         )
     low, high = target.low, target.high
     if target.interpretation == "approximate":
+        goal = target.low
+        assert goal is not None
+        tolerance = max(abs(goal) * 0.1, 1e-9)
+        within_tolerance = abs(value - goal) <= tolerance
         return Check(
             name=target.kind,
-            outcome="passes",
+            outcome="passes" if within_tolerance else "fails",
             hard=False,
-            detail=f"Observed {value:g} {target.unit}; approximate goal {low:g}",
+            detail=(
+                f"Observed {value:g} {target.unit}; approximate goal {goal:g} "
+                f"(±10%: {goal - tolerance:g}–{goal + tolerance:g})"
+            ),
         )
     failed = (low is not None and value < low) or (high is not None and value > high)
     return Check(
@@ -192,16 +199,16 @@ def check_meal(session: Session, meal: Meal, slot: Slot) -> list[Check]:
         if target.period == "meal":
             value, complete = measure(meal, slot, target)
             results.append(target_check(target, value, complete))
-    if session.requirements.repeat_dishes is False:
-        repeated = any(
-            m.slot_id != meal.slot_id and m.name.casefold() == meal.name.casefold()
-            for m in session.meals.values()
-        )
+    max_occurrences = session.requirements.max_occurrences_per_dish
+    if session.requirements.repeat_dishes is False or max_occurrences is not None:
+        occurrences = sum(m.name.casefold() == meal.name.casefold() for m in session.meals.values())
+        limit = 1 if session.requirements.repeat_dishes is False else max_occurrences
+        assert limit is not None
         results.append(
             Check(
                 name="variety",
-                outcome="fails" if repeated else "passes",
-                detail="User requested no repeated dishes",
+                outcome="fails" if occurrences > limit else "passes",
+                detail=(f"This dish appears {occurrences} time(s); user limit is {limit}"),
                 hard=False,
             )
         )

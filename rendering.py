@@ -95,7 +95,15 @@ def summary(session: Session) -> str:
         + (f"; {s.circumstances}" if s.circumstances else "")
         for s in session.slots
     ]
-    for name in ("allergies", "dietary", "dislikes", "exclusions", "cuisines", "favorites"):
+    for name in (
+        "allergies",
+        "dietary",
+        "dislikes",
+        "exclusions",
+        "cuisines",
+        "favorites",
+        "priorities",
+    ):
         values = getattr(requirements, name)
         lines.append(
             f"- {name}: "
@@ -115,6 +123,8 @@ def summary(session: Session) -> str:
         value = getattr(requirements, key)
         if value is not None:
             lines.append(f"- {key}: {yes_no(value)}")
+    if requirements.max_occurrences_per_dish is not None:
+        lines.append(f"- maximum occurrences per dish: {requirements.max_occurrences_per_dish}")
     for pref in session.preferences:
         if pref.active:
             lines.append(f"- {pref.text} ({scope_text(session, pref.scope)})")
