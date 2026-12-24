@@ -87,6 +87,7 @@ function showError(message) {
   $("error").hidden = !message;
 }
 function blocked() {
+  if (app.data?.accepted) return true;
   return (
     !app.data || app.renewing || app.data.busy || app.data.recording?.failed
   );
@@ -122,6 +123,26 @@ function updateComposer() {
   $("character-count").textContent = `${$("composer").value.length} / 4000`;
   $("send").disabled = blocked() || !$("composer").value.trim();
   $("composer").disabled = Boolean(blocked());
+}
+async function acceptMenu() {
+  const data = app.data;
+  if (!data?.can_accept || app.renewing) return;
+  const plain = data.mode === "plain";
+  if (plain && !window.confirm("Does the current menu contain two days of lunch and dinner?")) return;
+  const generation = app.generation;
+  $("accept-menu").disabled = true;
+  try {
+    const result = await api("/api/accept", {
+      revision: plain ? data.metrics.messages_sent : data.plan.revision,
+      confirmed_four_meals: plain,
+    });
+    if (generation === app.generation) apply(result);
+  } catch (error) {
+    if (generation === app.generation) {
+      $("accept-menu").disabled = false;
+      showError(error.message);
+    }
+  }
 }
 function useMessage(text) {
   $("composer").value = text;
@@ -226,14 +247,14 @@ function renderChat(messages) {
             ? "ASSISTANT"
             : "TABLE PLANNER",
       ),
-      el("div", "message-body", message.brief),
+      Object.assign(el("div", "message-body", message.brief), { dir: "auto" }),
     );
     if (message.text !== message.brief) {
       const details = el("details", "message-full");
       append(
         details,
         el("summary", "", "Full planner response"),
-        el("pre", "", message.text),
+        Object.assign(el("pre", "", message.text), { dir: "auto" }),
       );
       item.append(details);
     }
@@ -275,6 +296,7 @@ function renderPreferences(plan) {
     ["Exclusions", "exclusions"],
     ["Cuisines", "cuisines"],
     ["Favorites", "favorites"],
+    ["Priorities", "priorities"],
   ].forEach(([label, key]) =>
     add(
       label,
@@ -293,6 +315,8 @@ function renderPreferences(plan) {
         ? "Allowed"
         : "Avoid repeats",
   );
+  if (req.max_occurrences_per_dish !== null)
+    add("Maximum occurrences per dish", req.max_occurrences_per_dish);
   const container = el("div", "preferences-content"),
     targets = el("div", "targets");
   container.append(grid);
@@ -324,6 +348,7 @@ function renderPreferences(plan) {
 function renderCheckpoint(plan) {
   const node = $("checkpoint"),
     pending = plan.pending;
+  const say = (en, he) => (plan.language === "he" ? he : en);
   node.replaceChildren();
   node.className = "checkpoint";
   node.hidden = !pending && !plan.complete && plan.stage !== "continuation";
@@ -349,13 +374,13 @@ function renderCheckpoint(plan) {
         "Confirm preferences",
         () =>
           send(
-            "Yes, the requirements summary is correct. I approve it.",
+            say("Yes, the requirements summary is correct. I approve it.", "כן, הסיכום נכון. אני מאשר את הסיכום."),
             pending,
           ),
         "button primary",
       ),
       button("Make a correction", () =>
-        useMessage("Please change the summary: "),
+        useMessage(say("Please change the summary: ", "אני רוצה לשנות בסיכום: ")),
       ),
     );
   } else if (pending?.kind === "menu") {
@@ -375,14 +400,14 @@ function renderCheckpoint(plan) {
             : "Approve this proposal",
           () =>
             send(
-              "I approve this meal proposal. I understand that marked missing data remains unverified.",
+              say("I approve this meal proposal. I understand that marked missing data remains unverified.", "אני מאשר את הצעת הארוחות ויודע שהנתונים החסרים טרם אומתו."),
               pending,
             ),
           "button primary",
         ),
       );
     actions.push(
-      button("Request a change", () => useMessage("Please change ")),
+      button("Request a change", () => useMessage(say("Please change ", "אני רוצה לשנות "))),
     );
   } else if (pending?.kind === "revisit") {
     title = "Review earlier meals too?";
@@ -391,11 +416,11 @@ function renderCheckpoint(plan) {
     actions.push(
       button(
         "Review affected meals",
-        () => send("Yes, revisit exactly the listed earlier meals.", pending),
+        () => send(say("Yes, revisit exactly the listed earlier meals.", "כן, בוא נבדוק שוב רק את הארוחות שברשימה."), pending),
         "button primary",
       ),
       button("Keep those meals", () =>
-        send("No, keep the earlier meals unchanged.", pending),
+        send(say("No, keep the earlier meals unchanged.", "לא, השאר את הארוחות הקודמות כפי שהן."), pending),
       ),
     );
   } else if (pending?.kind === "replacement") {
@@ -407,13 +432,13 @@ function renderCheckpoint(plan) {
         "Let the planner choose",
         () =>
           send(
-            "You may choose replacements for exactly the listed meals.",
+            say("You may choose replacements for exactly the listed meals.", "אפשר לבחור תחליפים רק לארוחות שברשימה."),
             pending,
           ),
         "button primary",
       ),
       button("Choose replacements myself", () =>
-        useMessage("For the listed meals, replace "),
+        useMessage(say("For the listed meals, replace ", "בארוחות שברשימה, החלף ")),
       ),
     );
   } else if (plan.stage === "continuation") {
@@ -425,12 +450,12 @@ function renderCheckpoint(plan) {
         "All remaining days together",
         () =>
           send(
-            "Show all the remaining days together. Please propose them now.",
+            say("Show all the remaining days together. Please propose them now.", "הצע את כל הימים הנותרים יחד."),
           ),
         "button primary",
       ),
       button("One day at a time", () =>
-        send("Continue one day at a time. Please propose the next day."),
+        send(say("Continue one day at a time. Please propose the next day.", "נמשיך יום אחר יום. הצע את היום הבא.")),
       ),
     );
   } else {
@@ -813,6 +838,8 @@ function apply(data) {
     busy: data.busy,
     error: data.error,
     recording: data.recording,
+    accepted: data.accepted,
+    can_accept: data.can_accept,
   });
   if (signature !== app.signature) {
     app.signature = signature;
@@ -837,6 +864,11 @@ function apply(data) {
       });
     }
     $("suggestions").hidden = !plan || data.messages.length > 1;
+    $("accept-menu").hidden = !data.can_accept && !data.accepted;
+    $("accept-menu").disabled = !data.can_accept;
+    $("accept-menu").textContent = data.plan?.language === "he"
+      ? (data.accepted ? "התפריט אושר" : "אישור התפריט")
+      : (data.accepted ? "Menu accepted" : "Accept menu");
     $("export").disabled =
       data.busy || !(plan ? plan.meals.length : data.messages.length);
     document
@@ -987,6 +1019,7 @@ $("chat-mode").addEventListener("change", (event) => {
   else reset(mode);
 });
 $("new-session").addEventListener("click", () => confirmReset());
+$("accept-menu").addEventListener("click", acceptMenu);
 $("reset-cancel").addEventListener("click", () => $("reset-dialog").close());
 $("reset-confirm").addEventListener("click", () => {
   $("reset-dialog").close();

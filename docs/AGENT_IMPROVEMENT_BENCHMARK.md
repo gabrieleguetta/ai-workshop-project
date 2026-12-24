@@ -1,57 +1,59 @@
-# Nutrition planner agent improvement benchmark
+# Nutrition Planner pilot improvement benchmark
 
-## Purpose
+The December pilot recorded four sessions with two participants. The planner needed 10 and 18
+user turns to show a meal, compared with 1 and 2 for plain chat. In the weekly planner session,
+recipe substitution left five distinct dishes across 28 slots. The human and model labels agreed
+on one of three correction cases. None of the four sessions had recorded whole-menu acceptance.
+One participant wrote in Hebrew. These observations motivated the scenarios below.
 
-This benchmark turns the December pilot's reported agent failures into repeatable, credential-free
-regression checks. It covers response-language guidance, repeated discovery questions, corrections,
-user priorities, meal repetition, and approximate targets. The tests use the production prompt,
-state manager, and constraint checker; they do not call a live model or recipe service.
+## Results
 
-## Pilot baseline
+We ran the same nine scenario cases on the latest shared pilot code (`537afa2`), the initial
+patch applied on that base (`d067d3e`), and the candidate for this PR. The cases use scripted
+structured model actions and controlled recipe results at the application's existing boundaries.
+They exercise the real agent, state transitions, recipe selection, checks and local HTTP handlers.
 
-The pilot report describes the following baseline evidence:
-
-| Failure area | Pilot evidence or identified gap |
-| --- | --- |
-| Conversation effort | Agent A needed 10 and 18 turns before showing the first meal; Agent B needed 1 and 2. |
-| Corrections | Judge and researcher labels agreed in 1 of 3 correction cases. One user repeated a request before it was considered applied. |
-| Priorities | Taste was the top priority for both participants; the judge could determine whether it was met in only 1 of 4 sessions. |
-| Variety | 24 of 28 proposed meals were replaced with closest database matches, leaving 5 distinct dishes. The pilot did not define an acceptable repetition threshold. |
-| Language | One participant used Hebrew. The current agent prompt required English, so bilingual behavior was not specified. |
-| Approximate targets | The pilot proposed allowing ±10% for “about” targets; that tolerance was not implemented in the checker. |
-
-The pilot had two participants. These observations are a motivating baseline, not a statistically
-reliable performance estimate.
-
-## Regression checks and current result
-
-| Gate | Test | Result after changes | What it proves |
+| Scenario | Shared pilot | Initial patch | Candidate |
 | --- | --- | --- | --- |
-| Language and discovery | `test_agent_matches_user_language_and_reuses_already_given_answers` | Pass | The production prompt directs the agent to use Hebrew or English as the user does, reuse supplied answers, and combine discovery questions. |
-| Corrections and priorities | `test_agent_keeps_priorities_current_and_reports_correction_results` | Pass | The prompt requires current priorities, mid-session updates, visible correction results, and an explanation when a correction cannot be applied. |
-| User-defined variety | `test_agent_collects_user_defined_variety_without_a_fixed_rotation_rule` | Pass | The prompt collects an explicit per-dish occurrence cap without imposing a fixed menu rotation. |
-| Priority state | `test_priority_can_change_mid_session_and_is_sent_to_recipe_search` | Pass | A changed priority invalidates the old summary approval, appears in the new summary, and reaches the recipe-search request. |
-| Variety enforcement | `test_user_defined_per_dish_occurrence_cap_is_checked` | Pass | The production checker marks a menu over the user's chosen repetition cap. |
-| “About” tolerance | `test_approximate_target_uses_explicit_ten_percent_tolerance` | Pass | Values at ±10% pass as a soft preference; values beyond that band fail as a soft preference. |
+| First draft with complete required answers, English and Hebrew (2 cases) | Summary blocked on optional answers in both | Same block | Summary at turn 1 and a first-day draft at turn 2 in both |
+| Missing allergy answer | Asked for allergies before proposing | Pass | Pass |
+| Variety across two days with no repeats requested | 1 distinct dish in 4 slots | 1 in 4 | 4 in 4 |
+| Scoped exclusion when first recipe includes egg | Selected egg toast | Selected egg toast | Selected bean toast and calculated its data |
+| Named dinner correction when search has only a different dish | Changed it to the search match | Same substitution | Preserved the requested dish as provisional, kept lunch, logged the result |
+| About 500 kcal | Passed 551 kcal | Failed 551 kcal | Failed 551 kcal, passed 550 kcal, preserved unknown data |
+| Current four-meal menu acceptance in Planner and Plain chat (2 cases) | Acceptance endpoint absent in both modes | Endpoint absent | Stale revision rejected, one acceptance logged, session finished in both modes |
+| **Passing cases** | **1 / 9** | **2 / 9** | **9 / 9** |
 
-Run the focused benchmark with:
+The wider regression suite also checks that a changed priority is saved and sent to recipe
+search, that a numeric variety limit is reported, that the ±10% endpoints are inclusive, and
+that incompatible budget units and incomplete recipe evidence remain unverified.
+The full suite passed **226 tests**. Ruff lint, formatting for the changed Python files,
+mypy and JavaScript syntax checks passed. The shared questionnaire analysis script has a
+pre-existing formatting difference.
+
+## Run the benchmark
+
+Install the project's development dependencies, then run these commands from the repository root.
 
 ```powershell
-.venv\Scripts\python -m pytest -q tests/test_pilot_improvement_benchmark.py tests/test_state.py tests/test_checks_outputs.py
+python -m pip install -r requirements-dev.txt
+python -m pytest -q tests/test_pilot_improvement_benchmark.py
+python -m pytest -q
 ```
 
-Run the full regression suite with:
+To reproduce the before results, open a separate checkout of each comparison commit, copy
+only the candidate's `tests/test_pilot_improvement_benchmark.py` into that checkout's `tests`
+directory, and run the same focused pytest command. Keep the baseline's application code,
+test helpers and dependencies in place. Each case shows the failed assertion on the older build.
 
-```powershell
-.venv\Scripts\python -m pytest -q
-```
+## What to measure in the next live session
 
-## Interpretation and limits
+Repeat a two-day lunch-and-dinner task in English and Hebrew with the same model on each build.
+Record user turns before the first actual meal, repeated questions, the first response to each
+correction, distinct dishes after recipe lookup, and elapsed time to explicit acceptance.
+Check the user's top priority against their feedback and review unknown targets separately.
+Use the new correction events and acceptance timestamps to cross-check the transcript.
 
-The deterministic gates show that the application now stores and propagates priorities, checks a
-user-selected variety cap, and evaluates approximate targets with the requested tolerance. Prompt
-gates show the intended conversational behavior is specified and protected from accidental removal.
-They do not establish that a live model will always follow those instructions, that users will need
-fewer turns, or that users will judge corrections and priorities as successful. Those outcomes need
-consented live sessions with the same tasks and measures as the pilot. No real-user performance
-improvement is claimed by this benchmark.
+The two-turn result is for a complete fictional request and a scripted model. Live model
+behavior, participant effort and timing still need fresh sessions. Ingredient coverage and
+currency conversion remain limited by the existing data sources.

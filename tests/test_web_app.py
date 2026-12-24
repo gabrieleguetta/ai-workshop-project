@@ -340,7 +340,7 @@ def test_plain_chat_records_text_and_timing_automatically_without_claiming_task_
         client.post("/api/reset", headers=HEADERS, json={"mode": "planner"}).raise_for_status()
         data = summarize(path)
         assert data["recording_complete"] and data["condition"] == "B" and data["order"] is None
-        assert data["explicit_acceptance"] is None and data["success_within_15_minutes"] is None
+        assert data["explicit_acceptance"] is False and data["success_within_15_minutes"] is False
         assert data["user_turns_to_accept_or_end"] == 1 and data["model_calls"] == 1
         assert (
             data["logical_tool_calls"] == data["menu_snapshots"] == data["accepted_decisions"] == 0

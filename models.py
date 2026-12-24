@@ -185,15 +185,7 @@ class Requirements(Model):
         return self
 
     def missing(self) -> list[str]:
-        return [
-            key
-            for key in ("allergies", "dietary", "dislikes", "cuisines", "favorites", "priorities")
-            if getattr(self, key) is None
-        ] + [
-            key
-            for key in ("time", "calories", "budget", "variety")
-            if not getattr(self, key + "_answered")
-        ]
+        return [key for key in ("allergies", "dietary", "dislikes") if getattr(self, key) is None]
 
 
 class Check(Model):
@@ -266,6 +258,7 @@ class Replacement(Model):
 
 
 class Session(Model):
+    language: Literal["en", "he"] = "en"
     stage: str = "collect"
     slots: list[Slot] = Field(default_factory=list)
     requirements: Requirements = Field(default_factory=Requirements)

@@ -26,6 +26,8 @@ from rendering import outputs, scope_text, shopping_list, summary, target_text
 from session_logging import (
     DEFAULT_LAPTOP_ID,
     LAPTOP,
+    PILOT_MEAL_COUNT,
+    PILOT_TIME_LIMIT_SECONDS,
     RecordingError,
     SessionLog,
     code_version,
@@ -76,6 +78,7 @@ def planner_view(agent: Agent) -> dict:
             }
         )
     return {
+        "language": s.language,
         "stage": s.stage,
         "revision": s.revision,
         "pending": s.pending.model_dump() if s.pending else None,
@@ -118,6 +121,22 @@ class BrowserSession:
         self.requests: dict[str, str] = {}
         self.durations: list[float] = []
         self.task_started: Optional[float] = None
+        self.accepted = False
+        self.shopping_revision: Optional[int] = None
+
+    def can_accept(self) -> bool:
+        if self.busy or self.closed or self.accepted or self.task_started is None:
+            return False
+        if self.recorder and (self.recorder.failed or self.recorder.closed):
+            return False
+        return (
+            self.view is None and bool(self.messages) and self.messages[-1]["role"] == "assistant"
+        ) or (
+            self.view is not None
+            and self.view["complete"]
+            and self.view["stage"] == "complete"
+            and len(self.view["meals"]) == PILOT_MEAL_COUNT
+        )
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -127,6 +146,8 @@ class BrowserSession:
                 "messages": list(self.messages),
                 "plan": self.view,
                 "busy": self.busy,
+                "accepted": self.accepted,
+                "can_accept": self.can_accept(),
                 "error": self.error,
                 "recording": self.recorder.status() if self.recorder else {"enabled": False},
                 "metrics": {
@@ -160,6 +181,7 @@ class BrowserSession:
             if self.closed:
                 return
             duration = time.monotonic() - started
+            previous_changes = len(self.view["changes"]) if self.view else 0
             if self.agent:
                 self.view = planner_view(self.agent)
             elif self.recorder:
@@ -196,6 +218,8 @@ class BrowserSession:
                         else "Your meal proposal is ready. Review the meals and any marked "
                         "data gaps, then tell me what suits you."
                     )
+                    if previous_changes and len(self.view["changes"]) > previous_changes:
+                        brief += "\n" + "\n".join(self.view["changes"][previous_changes:])
                 if self.agent and self.recorder:
                     try:
                         self.recorder.record(
@@ -278,6 +302,7 @@ class PlannerServer(ThreadingHTTPServer):
             purpose="session",
             code=self.build,
             condition="A" if session.agent else "B",
+            acceptance_protocol="menu_button",
         )
         if session.agent:
             try:
@@ -480,6 +505,7 @@ class PlannerHandler(BaseHTTPRequestHandler):
             "/api/message",
             "/api/reset",
             "/api/view",
+            "/api/accept",
         ):
             self.respond({"error": "Not found."}, 404)
             return
@@ -520,6 +546,43 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     session.error = "The previous recording may be incomplete. Check disk access."
             self.respond(session.snapshot(), cookie=sid)
             return
+        if path == "/api/accept":
+            with session.lock:
+                if session.closed:
+                    self.session_changed()
+                    return
+                revision = session.view["revision"] if session.view else len(session.requests)
+                if session.accepted and payload.get("revision") == revision:
+                    self.respond(session.snapshot(), cookie=sid if fresh else "")
+                    return
+                if not session.can_accept() or payload.get("revision") != revision:
+                    self.respond(
+                        {"error": "Review the current four-meal menu before accepting."}, 409
+                    )
+                    return
+                if session.view is None and payload.get("confirmed_four_meals") is not True:
+                    self.respond({"error": "Confirm the plain chat menu contains four meals."}, 400)
+                    return
+                assert session.task_started is not None
+                elapsed = time.monotonic() - session.task_started
+                if session.recorder:
+                    session.recorder.record(
+                        "task_accepted",
+                        {
+                            "revision": revision,
+                            "meal_count": PILOT_MEAL_COUNT,
+                            "meal_count_source": "planner" if session.view else "participant",
+                            "shopping_list_shown": bool(
+                                session.view and session.shopping_revision == revision
+                            ),
+                            "duration_seconds": round(elapsed, 4),
+                            "within_15_minutes": elapsed <= PILOT_TIME_LIMIT_SECONDS,
+                        },
+                    )
+                    session.recorder.close("task_accepted")
+                session.accepted = True
+            self.respond(session.snapshot(), cookie=sid if fresh else "")
+            return
         if path == "/api/view":
             view = payload.get("view")
             if view not in ("menu", "recipes", "shopping"):
@@ -538,6 +601,8 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     self.respond({"error": "The plan changed. Open the current view again."}, 409)
                     return
                 shown = view == "shopping" and bool(plan["meals"])
+                if shown:
+                    session.shopping_revision = revision
                 if session.recorder and not session.recorder.closed:
                     session.recorder.record(
                         "view_opened",
@@ -558,7 +623,7 @@ class PlannerHandler(BaseHTTPRequestHandler):
             self.respond({"error": "Refresh the page before sending this message."}, 400)
             return
         with session.lock:
-            if session.closed or (session.recorder and session.recorder.failed):
+            if session.closed or session.accepted or (session.recorder and session.recorder.failed):
                 self.respond(
                     {"error": "This session has ended or recording failed. Start a new session."},
                     409,

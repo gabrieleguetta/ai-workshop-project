@@ -107,6 +107,7 @@ class SessionLog:
         code: Optional[dict] = None,
         *,
         condition: str = "A",
+        acceptance_protocol: Optional[str] = None,
     ):
         valid_participant = (
             participant_id is None
@@ -159,6 +160,7 @@ class SessionLog:
                     "code": code if code is not None else code_version(),
                     "consent_confirmed": purpose == "pilot",
                     "purpose": purpose,
+                    **({"acceptance_protocol": acceptance_protocol} if acceptance_protocol else {}),
                 },
             )
         except RecordingError:

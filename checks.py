@@ -12,6 +12,15 @@ def applies(scope: Scope, slot: Slot) -> bool:
     return scope.kind == "global" or scope.id == (slot.day if scope.kind == "day" else slot.id)
 
 
+def dish_key(name: str) -> str:
+    return " ".join(re.findall(r"\w+", name.casefold()))
+
+
+def repetition_limit(session: Session) -> Optional[int]:
+    req = session.requirements
+    return 1 if req.repeat_dishes is False else req.max_occurrences_per_dish
+
+
 def quantities_complete(meal: Meal) -> bool:
     recipe = meal.recipe
     return bool(
@@ -53,22 +62,22 @@ def target_check(target: Target, value: Optional[float], complete: bool) -> Chec
         return Check(
             name=target.kind,
             outcome="cannot_verify",
-            hard=target.hard,
+            hard=target.hard and target.interpretation != "approximate",
             detail="Required evidence, units, basis, or agreed daily allocation is missing",
         )
     low, high = target.low, target.high
     if target.interpretation == "approximate":
         goal = target.low
         assert goal is not None
-        tolerance = max(abs(goal) * 0.1, 1e-9)
-        within_tolerance = abs(value - goal) <= tolerance
+        lower, upper = goal * 0.9, goal * 1.1
+        within_tolerance = lower <= value <= upper
         return Check(
             name=target.kind,
             outcome="passes" if within_tolerance else "fails",
             hard=False,
             detail=(
                 f"Observed {value:g} {target.unit}; approximate goal {goal:g} "
-                f"(±10%: {goal - tolerance:g}–{goal + tolerance:g})"
+                f"(±10%: {lower:g}–{upper:g})"
             ),
         )
     failed = (low is not None and value < low) or (high is not None and value > high)
@@ -199,11 +208,13 @@ def check_meal(session: Session, meal: Meal, slot: Slot) -> list[Check]:
         if target.period == "meal":
             value, complete = measure(meal, slot, target)
             results.append(target_check(target, value, complete))
-    max_occurrences = session.requirements.max_occurrences_per_dish
-    if session.requirements.repeat_dishes is False or max_occurrences is not None:
-        occurrences = sum(m.name.casefold() == meal.name.casefold() for m in session.meals.values())
-        limit = 1 if session.requirements.repeat_dishes is False else max_occurrences
-        assert limit is not None
+    limit = repetition_limit(session)
+    if limit is not None:
+        occurrences = 1 + sum(
+            dish_key(m.name) == dish_key(meal.name)
+            for m in session.meals.values()
+            if m.slot_id != meal.slot_id
+        )
         results.append(
             Check(
                 name="variety",
