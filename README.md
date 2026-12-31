@@ -4,7 +4,7 @@ Final project for **Workshop in Developing Human–AI Collaborative Systems** (B
 **Team:** Gabriele Guetta, Guy Gedalia.
 
 A local browser and Python terminal planner for the user's requested days, meals and servings.
-English only. Every run starts with fresh preferences, conversation,
+The planner conversation supports English and Hebrew. Every run starts with fresh preferences, conversation,
 approvals and menu. Earlier planning sessions are never restored.
 
 ## Local web interface and pilot demo
@@ -29,6 +29,7 @@ Plain chat sends conversation history without planner actions or recipe tools an
 download. Both web modes automatically save timestamped JSONL messages and timing under ignored
 `outputs/sessions/`. Planner adds tool calls, approvals, and menu versions. **Download recording**
 saves a copy. Recordings survive mode changes and resets and never restore session state.
+Use **Accept menu** to finish the four-meal study task in either web mode.
 
 For a retrieved recipe with missing quantities or timing, Planner can call the model once per
 proposal batch. The app uses the existing ingredient tables to calculate rough totals from estimated
@@ -113,9 +114,10 @@ References: [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-inte
 
 ## Collaboration and evidence
 
-The agent progressively collects the framework, explicit allergy/restriction answers, favorite
-cuisines and dishes, cooking time, optional calorie targets, budget units and desired variety.
-It summarizes the answers for confirmation before proposing food. Multiple days begin with one
+The agent collects the schedule, diners, and explicit allergy, dietary and dislike answers
+before showing a summary for confirmation. Users can add cuisines, priorities, nutrition targets,
+budget, cooking time and variety preferences at summary review or while refining the plan.
+Multiple days begin with one
 complete requested day. After feedback and approval, the user chooses day-by-day planning or
 reviewing the remaining days together. A single meal needs no continuation question.
 
@@ -129,8 +131,9 @@ under those preferences. Unaffected approvals remain valid. Corrections are poss
 User-approved and technically verified are separate. Checks over structured evidence produce
 passes/fails/cannot verify; missing data is never zero. Daily targets need an agreed planned
 portion. Household budgets are not silently divided by diners or meals. Local targets override
-corresponding global targets. Approximate goals display observed values without inventing a
-tolerance. Preparation times only verify their evidenced serving quantity. Generic recipes
+corresponding global targets. Approximate goals use a soft ±10% band when compatible data are
+available. The planner also uses any repetition limit the user sets when choosing among
+available recipe matches. Preparation times only verify their evidenced serving quantity. Generic recipes
 cannot establish package allergy safety or absence of cross-contamination. This is general
 meal planning, not medical coaching.
 
@@ -197,6 +200,8 @@ exercise business rules, actual agent/state/tool/output collaboration, provider 
 Codex parsing/isolation, failure handling and CLI startup/exit. These are internal tests, not
 real end-to-end persona evaluation. Exact executed commands and counts are recorded in
 [validation results](docs/VALIDATION.md).
+See the [pilot improvement benchmark](docs/AGENT_IMPROVEMENT_BENCHMARK.md) for the
+before-and-after scenario results.
 
 ## Code map and ownership
 

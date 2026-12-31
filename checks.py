@@ -5,11 +5,21 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
+from hebrew import GLOSSARY
 from models import Check, Meal, Scope, Session, Slot, Target
 
 
 def applies(scope: Scope, slot: Slot) -> bool:
     return scope.kind == "global" or scope.id == (slot.day if scope.kind == "day" else slot.id)
+
+
+def dish_key(name: str) -> str:
+    return " ".join(re.findall(r"\w+", name.casefold()))
+
+
+def repetition_limit(session: Session) -> Optional[int]:
+    req = session.requirements
+    return 1 if req.repeat_dishes is False else req.max_occurrences_per_dish
 
 
 def quantities_complete(meal: Meal) -> bool:
@@ -53,16 +63,23 @@ def target_check(target: Target, value: Optional[float], complete: bool) -> Chec
         return Check(
             name=target.kind,
             outcome="cannot_verify",
-            hard=target.hard,
+            hard=target.hard and target.interpretation != "approximate",
             detail="Required evidence, units, basis, or agreed daily allocation is missing",
         )
     low, high = target.low, target.high
     if target.interpretation == "approximate":
+        goal = target.low
+        assert goal is not None
+        lower, upper = goal * 0.9, goal * 1.1
+        within_tolerance = lower <= value <= upper
         return Check(
             name=target.kind,
-            outcome="passes",
+            outcome="passes" if within_tolerance else "fails",
             hard=False,
-            detail=f"Observed {value:g} {target.unit}; approximate goal {low:g}",
+            detail=(
+                f"Observed {value:g} {target.unit}; approximate goal {goal:g} "
+                f"(±10%: {lower:g}–{upper:g})"
+            ),
         )
     failed = (low is not None and value < low) or (high is not None and value > high)
     return Check(
@@ -144,7 +161,12 @@ def check_meal(session: Session, meal: Meal, slot: Slot) -> list[Check]:
         ("dislikes", dislikes, bool(recipe and recipe.ingredients_complete), False),
         ("allergens", allergies, bool(recipe and recipe.allergens_complete), True),
     ):
-        found = [term for term in terms if any(term.casefold() in n for n in names)]
+        # Evidence stays in catalog language. Match equivalent Hebrew exclusion terms too.
+        found = [
+            term
+            for term in terms
+            if any(term.casefold() in n or term in GLOSSARY.get(n, "") for n in names)
+        ]
         outcome: Literal["passes", "fails", "cannot_verify"] = (
             "fails" if found else ("passes" if not terms or complete else "cannot_verify")
         )
@@ -192,16 +214,18 @@ def check_meal(session: Session, meal: Meal, slot: Slot) -> list[Check]:
         if target.period == "meal":
             value, complete = measure(meal, slot, target)
             results.append(target_check(target, value, complete))
-    if session.requirements.repeat_dishes is False:
-        repeated = any(
-            m.slot_id != meal.slot_id and m.name.casefold() == meal.name.casefold()
+    limit = repetition_limit(session)
+    if limit is not None:
+        occurrences = 1 + sum(
+            dish_key(m.name) == dish_key(meal.name)
             for m in session.meals.values()
+            if m.slot_id != meal.slot_id
         )
         results.append(
             Check(
                 name="variety",
-                outcome="fails" if repeated else "passes",
-                detail="User requested no repeated dishes",
+                outcome="fails" if occurrences > limit else "passes",
+                detail=(f"This dish appears {occurrences} time(s); user limit is {limit}"),
                 hard=False,
             )
         )

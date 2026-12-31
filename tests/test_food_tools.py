@@ -146,6 +146,20 @@ def test_search_words_rank_by_relevance(monkeypatch):
     assert ft._score(meal("9", "Lemongrass beef"), ["lemon"]) == 0  # whole words only
 
 
+def test_sides_cannot_replace_the_main_dish(monkeypatch):
+    bread = meal("9", "Brazilian cheese bread", Bread="200g", Wheat="5g")
+    pages = {"shakshuka": [SHAKSHUKA], "bread": [bread], "wheat": [bread]}
+    monkeypatch.setattr(ft, "_get", lambda endpoint, s="", **_: pages.get(s, []))
+    assert ft._search("Shakshuka with whole wheat bread") == [SHAKSHUKA]
+    assert ft._search("Mujadara served with bread") == []
+
+
+def test_search_keeps_the_requested_dish_type(monkeypatch):
+    pages = {"lentil": [meal("2", "Tahini Lentils")]}
+    monkeypatch.setattr(ft, "_get", lambda endpoint, s="", **_: pages.get(s, []))
+    assert ft._search("lentil soup") == []
+
+
 def test_search_not_found_and_errors(monkeypatch):
     monkeypatch.setattr(ft, "_get", lambda endpoint, **_: [])
     assert ft.FoodTools().search_recipes(query()).status == "not_found"
@@ -194,7 +208,7 @@ def test_negated_model_tags_are_not_conflicts():
 
 
 def test_one_failed_word_search_keeps_other_results(monkeypatch):
-    chicken = meal("8", "Chicken Salad", Chicken="300g")
+    chicken = meal("8", "Chicken Curry", Chicken="300g")
 
     def fake(endpoint, s="", **_):
         if s == "curry":
@@ -203,4 +217,4 @@ def test_one_failed_word_search_keeps_other_results(monkeypatch):
 
     monkeypatch.setattr(ft, "_get", fake)
     result = ft.FoodTools().search_recipes(query("chicken curry"))
-    assert result.status == "ok" and [r.name for r in result.recipes] == ["Chicken Salad"]
+    assert result.status == "ok" and [r.name for r in result.recipes] == ["Chicken Curry"]

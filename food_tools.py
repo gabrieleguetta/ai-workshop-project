@@ -308,12 +308,18 @@ def _score(meal: dict, words: list[str]) -> float:
     return score
 
 
+DISH_TYPES = {"soup", "stew", "salad", "omelette", "omelet", "curry", "sandwich", "pie"}
+
+
 def _search(dish: str) -> list[dict]:
-    meals = _get("search.php", s=dish)
-    if meals:
-        return meals[:10]
-    words = [w for w in re.findall(r"[a-z]+", dish.casefold()) if len(w) > 2 and w not in STOP]
-    # ponytail: word-overlap ranking; a real dish->recipe matcher would need TheMealDB categories
+    # A side like "with whole wheat bread" must never qualify as the main course.
+    main = re.split(r"\s+(?:served with|with|alongside|plus)\s+", dish, maxsplit=1, flags=re.I)[0]
+    for title in dict.fromkeys([dish, main]):
+        meals = _get("search.php", s=title)
+        if meals:
+            meals.sort(key=lambda m: m["strMeal"].casefold() != title.casefold())
+            return meals[:10]
+    words = [w for w in re.findall(r"[a-z]+", main.casefold()) if len(w) > 2 and w not in STOP]
     found: dict[str, dict] = {}
     error: Optional[Exception] = None
     for w in words[:5]:  # one failed word must not discard recipes the others found
@@ -324,9 +330,12 @@ def _search(dish: str) -> list[dict]:
     if error and not found:
         raise error
     ranked = sorted(found.values(), key=lambda m: _score(m, words), reverse=True)
-    meals = [m for m in ranked if _score(m, words) >= 2]  # at least one real (non-method) match
+    types = DISH_TYPES.intersection(words)
+    meals = [
+        m for m in ranked if _score(m, words) >= 2 and (not types or _score(m, list(types)) >= 2)
+    ]
     if not meals:  # dish may be a main ingredient, e.g. "chicken breast"
-        ids = [m["idMeal"] for m in _get("filter.php", i=dish.replace(" ", "_"))[:5]]
+        ids = [m["idMeal"] for m in _get("filter.php", i=main.replace(" ", "_"))[:5]]
         meals = [m for i in ids for m in _get("lookup.php", i=i)[:1]]
     return meals[:10]
 
@@ -351,7 +360,24 @@ def _estimate(request: MealDataRequest, field: str):
 
 
 class FoodTools:
+    def __init__(self, *, use_local: bool = False):
+        self.use_local = use_local
+
     def search_recipes(self, query: RecipeQuery) -> RecipeResult:
+        from local_recipes import local_recipe
+
+        local = local_recipe(query.dish) if self.use_local else None
+        if local:
+            return RecipeResult(status="ok", recipes=[local])
+        if self.use_local and query.dish.casefold() in (
+            "meat pita with tahini",
+            "pita with meat and tahini",
+            "pita with any meat and tahini",
+        ):
+            filling = local_recipe("Chicken breast pita with tahini")
+            if filling:
+                # A non-exact result is presented for choice, never saved as the user's choice.
+                return RecipeResult(status="ok", recipes=[filling])
         try:
             meals = _search(query.dish)
             # Fewest constraint clashes first; otherwise keep _search's relevance order

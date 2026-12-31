@@ -102,6 +102,27 @@ def test_summary_approval_requires_new_actual_user_turn():
     assert manager.state.summary_approved == manager.state.requirements_version
 
 
+def test_priority_can_change_mid_session_and_is_sent_to_recipe_search(supplied):
+    manager = ready(1, tools=supplied)
+    old_version = manager.state.requirements_version
+    manager.add_turn("Cost matters more than taste now")
+    manager.apply(
+        "requirements",
+        {
+            "turn_id": manager.state.turns[-1].id,
+            "quote": manager.state.turns[-1].text,
+            "answers": {"priorities": ["cost", "taste"]},
+        },
+    )
+    assert manager.state.requirements_version == old_version + 1
+    assert manager.state.summary_approved is None
+    shown, stop = manager.apply("summary", {})
+    assert stop and "- priorities: cost, taste" in shown
+    decision(manager, text="Yes, use those priorities")
+    propose(manager)
+    assert supplied.calls[0][1].requirements.priorities == ["cost", "taste"]
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -174,6 +195,26 @@ def test_general_change_never_rewrites_earlier_meals_and_refusal_is_respected():
     decision(manager, "reject", "Leave earlier meals alone")
     assert manager.state.replacement is None and manager.state.pending is None
     assert manager.state.meals["d1-dinner"].name == "Soup"
+
+
+def test_confirm_suggested_side_during_scoped_review_without_retyping():
+    manager = ready(1, ("lunch", "dinner"))
+    propose(manager)
+    decision(manager)
+    change_preference(manager, {"kind": "meal", "id": "d1-dinner"})
+    before = manager.state.meals["d1-lunch"].model_copy(deep=True)
+    manager.apply(
+        "suggest_edit",
+        {
+            **evidence(manager, "אפשר הודו הפעם"),
+            "suggestion": {"slot_id": "d1-dinner", "name": "קציצות הודו", "sides": ["פירה"]},
+        },
+    )
+    assert "פירה" in manager.approval_message()
+    decision(manager, "approve", "כן")
+    assert manager.state.meals["d1-dinner"].name == "קציצות הודו"
+    assert manager.state.meals["d1-dinner"].sides[0].name == "פירה"
+    assert manager.state.meals["d1-lunch"] == before
 
 
 def test_revisit_is_not_delegation_and_exact_scope_is_listed():

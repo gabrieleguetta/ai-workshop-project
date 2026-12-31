@@ -25,7 +25,6 @@ def summarize(path: Path) -> dict:
     if any(event.get("session_id") != session_id for event in records):
         raise ValueError("The recording mixes multiple sessions.")
     metadata = records[0]["data"]
-    manual_outcome = metadata.get("condition") == "B" or metadata.get("purpose") == "session"
     acceptance = next((e for e in records if e["event"] == "task_accepted"), None)
     durations = [
         float(e["data"]["duration_seconds"]) for e in records if e["event"] == "turn_finished"
@@ -33,10 +32,14 @@ def summarize(path: Path) -> dict:
     ordered = sorted(durations)
     complete = records[-1]["event"] == "session_ended"
     accepted = acceptance["data"] if acceptance else {}
+    current_protocol = metadata.get("acceptance_protocol") == "menu_button"
+    manual_outcome = not current_protocol and (
+        metadata.get("condition") == "B" or metadata.get("purpose") == "session"
+    )
     success = bool(
         complete
         and accepted.get("meal_count") == 4
-        and accepted.get("shopping_list_shown")
+        and (current_protocol or accepted.get("shopping_list_shown"))
         and accepted.get("within_15_minutes")
     )
     cutoff = acceptance["sequence"] if acceptance else len(records) + 1

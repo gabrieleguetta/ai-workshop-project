@@ -21,11 +21,14 @@ from dotenv import load_dotenv
 from agent import Agent
 from checks import daily_checks, nutrition_ready, prices_ready
 from demo import DEMO_STEPS
+from hebrew import label, localize
 from providers import PILOT_CODEX_MODEL, Provider, ProviderError, select_provider
 from rendering import outputs, scope_text, shopping_list, summary, target_text
 from session_logging import (
     DEFAULT_LAPTOP_ID,
     LAPTOP,
+    PILOT_MEAL_COUNT,
+    PILOT_TIME_LIMIT_SECONDS,
     RecordingError,
     SessionLog,
     code_version,
@@ -51,17 +54,52 @@ def planner_view(agent: Agent) -> dict:
         p = meal.prices.total if prices_ready(meal) else None
         recipe = meal.recipe
         timing = recipe is not None and recipe.timing_servings == slot.diners
+        displayed_recipe = recipe.model_dump() if recipe else None
+        if displayed_recipe and recipe:
+            displayed_recipe["name"] = label(s, recipe.name)
+            if s.language == "he":
+                displayed_recipe["source"]["name"] = localize(s, recipe.source.name)
+                if recipe.id.startswith("local:"):
+                    displayed_recipe["source"]["reference"] = None
+            for item in displayed_recipe["ingredients"]:
+                item["name"] = label(s, item["name"])
+            steps = [label(s, step) for step in recipe.instructions]
+            for side in meal.sides:
+                if side.recipe:
+                    steps.extend(
+                        f"{label(s, side.recipe.name)} — {label(s, step)}"
+                        for step in side.recipe.instructions
+                    )
+            displayed_recipe["instructions"] = steps
         meals.append(
             {
                 "id": slot.id,
-                "day": slot.day,
-                "label": slot.label,
+                "day": label(s, slot.day),
+                "label": label(s, slot.label),
                 "diners": slot.diners,
-                "name": meal.name,
-                "description": meal.description,
+                "name": label(s, meal.name),
+                "description": label(s, meal.description),
+                "recipe_options": [
+                    {**option.model_dump(), "name": label(s, option.name)}
+                    for option in meal.recipe_options
+                ],
+                "sides": [
+                    {
+                        "id": side.id,
+                        "name": label(s, side.name),
+                        "available": side.recipe is not None,
+                        "has_options": bool(side.recipe_options),
+                        "recipe_options": [
+                            {**option.model_dump(), "name": label(s, option.name)}
+                            for option in side.recipe_options
+                        ],
+                    }
+                    for side in meal.sides
+                ],
                 "version": meal.version,
                 "approved": meal.approved,
-                "recipe": recipe.model_dump() if recipe else None,
+                "approval_message": agent.manager.approval_message(slot.id),
+                "recipe": displayed_recipe,
                 "calories": n.kcal if n else None,
                 "protein": n.protein_g if n else None,
                 "calories_per_person": n.kcal / slot.diners if n and n.kcal is not None else None,
@@ -70,15 +108,24 @@ def planner_view(agent: Agent) -> dict:
                 "price_basis": p.basis if p else None,
                 "active_minutes": recipe.active_minutes if recipe and timing else None,
                 "total_minutes": recipe.total_minutes if recipe and timing else None,
-                "checks": [c.model_dump() for c in meal.checks],
-                "missing": meal.nutrition.missing + meal.prices.missing,
+                "checks": [
+                    {**c.model_dump(), "detail": localize(s, c.detail)} for c in meal.checks
+                ],
+                "missing": [
+                    localize(s, gap) for gap in meal.nutrition.missing + meal.prices.missing
+                ],
                 "model_estimate": meal.model_estimate.model_dump() if meal.model_estimate else None,
             }
         )
     return {
+        "language": s.language,
         "stage": s.stage,
         "revision": s.revision,
         "pending": s.pending.model_dump() if s.pending else None,
+        "approval_message": agent.manager.approval_message(),
+        "suggested_change": agent.manager.suggestion_text()
+        if s.pending and s.pending.suggestion
+        else None,
         "complete": agent.manager.complete(),
         "summary_approved": s.summary_approved == s.requirements_version,
         "summary": summary(s) if s.slots else "",
@@ -87,10 +134,14 @@ def planner_view(agent: Agent) -> dict:
         "preferences": [
             {"text": p.text, "scope": scope_text(s, p.scope)} for p in s.preferences if p.active
         ],
-        "slots": [slot.model_dump() for slot in s.slots],
+        "slots": [
+            {**slot.model_dump(), "day": label(s, slot.day), "label": label(s, slot.label)}
+            for slot in s.slots
+        ],
         "meals": meals,
         "daily_checks": {
-            day: [c.model_dump() for c in checks] for day, checks in daily_checks(s).items()
+            label(s, day): [{**c.model_dump(), "detail": localize(s, c.detail)} for c in checks]
+            for day, checks in daily_checks(s).items()
         },
         "shopping": asdict(shopping_list(s)),
         "changes": list(s.changes),
@@ -118,6 +169,22 @@ class BrowserSession:
         self.requests: dict[str, str] = {}
         self.durations: list[float] = []
         self.task_started: Optional[float] = None
+        self.accepted = False
+        self.shopping_revision: Optional[int] = None
+
+    def can_accept(self) -> bool:
+        if self.busy or self.closed or self.accepted or self.task_started is None:
+            return False
+        if self.recorder and (self.recorder.failed or self.recorder.closed):
+            return False
+        return (
+            self.view is None and bool(self.messages) and self.messages[-1]["role"] == "assistant"
+        ) or (
+            self.view is not None
+            and self.view["complete"]
+            and self.view["stage"] == "complete"
+            and len(self.view["meals"]) == PILOT_MEAL_COUNT
+        )
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -127,6 +194,8 @@ class BrowserSession:
                 "messages": list(self.messages),
                 "plan": self.view,
                 "busy": self.busy,
+                "accepted": self.accepted,
+                "can_accept": self.can_accept(),
                 "error": self.error,
                 "recording": self.recorder.status() if self.recorder else {"enabled": False},
                 "metrics": {
@@ -160,6 +229,7 @@ class BrowserSession:
             if self.closed:
                 return
             duration = time.monotonic() - started
+            previous_changes = len(self.view["changes"]) if self.view else 0
             if self.agent:
                 self.view = planner_view(self.agent)
             elif self.recorder:
@@ -183,7 +253,27 @@ class BrowserSession:
             self.durations.append(round(duration, 2))
             if reply:
                 brief = reply
-                if self.agent and reply.startswith("Planning summary"):
+                if self.view and self.view["language"] == "he" and reply.startswith("סיכום התכנון"):
+                    brief = "זה סיכום הבקשה שלך. אפשר לאשר או לכתוב מה לשנות."
+                elif (
+                    self.view
+                    and "מתכונים\n" in reply
+                    and "רשימת קניות —" in reply
+                    and "התפריט הנוכחי —" in reply
+                ):
+                    brief = ("התפריט אושר. " if self.view["complete"] else "") + (
+                        "המתכונים ורשימת הקניות מופיעים למטה ובכרטיסיות המתאימות. "
+                        "אפשר לפתוח את התשובה המלאה לצפייה בכל הפרטים."
+                    )
+                elif self.view and "התפריט הנוכחי —" in reply and "חלופות" not in reply:
+                    brief = (
+                        "התפריט אושר. המתכונים ורשימת הקניות זמינים בתפריט."
+                        if self.view["complete"]
+                        else "הצעת הארוחות מוכנה. אפשר לאשר או לכתוב מה לשנות."
+                    )
+                    if len(self.view["changes"]) > previous_changes:
+                        brief += "\n" + "\n".join(self.view["changes"][previous_changes:])
+                elif self.agent and reply.startswith("Planning summary"):
                     brief = (
                         "Here’s what I understood. Review your preferences, then confirm "
                         "them or tell me what to change."
@@ -196,6 +286,8 @@ class BrowserSession:
                         else "Your meal proposal is ready. Review the meals and any marked "
                         "data gaps, then tell me what suits you."
                     )
+                    if previous_changes and len(self.view["changes"]) > previous_changes:
+                        brief += "\n" + "\n".join(self.view["changes"][previous_changes:])
                 if self.agent and self.recorder:
                     try:
                         self.recorder.record(
@@ -278,6 +370,7 @@ class PlannerServer(ThreadingHTTPServer):
             purpose="session",
             code=self.build,
             condition="A" if session.agent else "B",
+            acceptance_protocol="menu_button",
         )
         if session.agent:
             try:
@@ -452,10 +545,11 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     return
                 if session.agent:
                     text = (
-                        "TABLE — YOUR MEAL PLAN\nAll nutrition and costs are estimates. "
+                        "תכנון הארוחות שלך\nהערכים התזונתיים והעלויות משוערים. נתונים חסרים טרם אומתו.\n\n"
+                        if session.agent.manager.state.language == "he"
+                        else "TABLE — YOUR MEAL PLAN\nAll nutrition and costs are estimates. "
                         "Approval does not verify unavailable data.\n\n"
-                        + outputs(session.agent.manager.state)
-                    )
+                    ) + outputs(session.agent.manager.state)
                 else:
                     text = "\n\n".join(
                         f"{m['role'].capitalize()}:\n{m['text']}" for m in session.messages
@@ -480,6 +574,7 @@ class PlannerHandler(BaseHTTPRequestHandler):
             "/api/message",
             "/api/reset",
             "/api/view",
+            "/api/accept",
         ):
             self.respond({"error": "Not found."}, 404)
             return
@@ -520,6 +615,43 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     session.error = "The previous recording may be incomplete. Check disk access."
             self.respond(session.snapshot(), cookie=sid)
             return
+        if path == "/api/accept":
+            with session.lock:
+                if session.closed:
+                    self.session_changed()
+                    return
+                revision = session.view["revision"] if session.view else len(session.requests)
+                if session.accepted and payload.get("revision") == revision:
+                    self.respond(session.snapshot(), cookie=sid if fresh else "")
+                    return
+                if not session.can_accept() or payload.get("revision") != revision:
+                    self.respond(
+                        {"error": "Review the current four-meal menu before accepting."}, 409
+                    )
+                    return
+                if session.view is None and payload.get("confirmed_four_meals") is not True:
+                    self.respond({"error": "Confirm the plain chat menu contains four meals."}, 400)
+                    return
+                assert session.task_started is not None
+                elapsed = time.monotonic() - session.task_started
+                if session.recorder:
+                    session.recorder.record(
+                        "task_accepted",
+                        {
+                            "revision": revision,
+                            "meal_count": PILOT_MEAL_COUNT,
+                            "meal_count_source": "planner" if session.view else "participant",
+                            "shopping_list_shown": bool(
+                                session.view and session.shopping_revision == revision
+                            ),
+                            "duration_seconds": round(elapsed, 4),
+                            "within_15_minutes": elapsed <= PILOT_TIME_LIMIT_SECONDS,
+                        },
+                    )
+                    session.recorder.close("task_accepted")
+                session.accepted = True
+            self.respond(session.snapshot(), cookie=sid if fresh else "")
+            return
         if path == "/api/view":
             view = payload.get("view")
             if view not in ("menu", "recipes", "shopping"):
@@ -538,6 +670,8 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     self.respond({"error": "The plan changed. Open the current view again."}, 409)
                     return
                 shown = view == "shopping" and bool(plan["meals"])
+                if shown:
+                    session.shopping_revision = revision
                 if session.recorder and not session.recorder.closed:
                     session.recorder.record(
                         "view_opened",
@@ -558,7 +692,7 @@ class PlannerHandler(BaseHTTPRequestHandler):
             self.respond({"error": "Refresh the page before sending this message."}, 400)
             return
         with session.lock:
-            if session.closed or (session.recorder and session.recorder.failed):
+            if session.closed or session.accepted or (session.recorder and session.recorder.failed):
                 self.respond(
                     {"error": "This session has ended or recording failed. Start a new session."},
                     409,

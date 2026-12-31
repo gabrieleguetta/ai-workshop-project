@@ -23,7 +23,8 @@ flushed, and synced. Files are never used to resume planning state.
 | approval | Successfully accepted decision, exact user evidence, and target/revision |
 | menu_version | Current slots, meal versions, recipe evidence, missing values and approval state |
 | view_opened | Which UI view was opened, its menu revision, and whether a shopping list was shown |
-| task_accepted | Explicit whole-menu acceptance from the CLI or earlier pilot recordings |
+| correction_outcome | Requirement changes and scoped replacement results tied to user-turn evidence |
+| task_accepted | Whole-menu acceptance, elapsed time, revision, and how the four-meal count was established |
 | turn_finished / error / error_displayed | Processing time, failure type, and user-visible error where available |
 | session_ended | Completion, reset, replacement, expiry, or shutdown reason |
 
@@ -61,10 +62,12 @@ for developer checks. In all terminal sessions, `exit`, EOF, and Ctrl+C close th
 The audit verifies JSON, event order, a single session ID, and an end marker. Its summary contains
 no message contents. It reports explicit acceptance, success within 15 minutes, capped task
 duration, user turns, tool/model calls, accepted decisions, and mean/p90 turn processing times.
-P90 uses the nearest-rank definition. Acceptance without four meals and a shown shopping list
-is not success. Violation and correction-uptake labels are deliberately left to the study rubric.
-For automatic recordings, the audit leaves acceptance, success, and capped duration blank for manual scoring.
-Use the timestamp of the actual acceptance message in the transcript and verify the shopping list.
+P90 uses the nearest-rank definition. Web recordings with the menu button count four meals
+accepted within 15 minutes as success and track the shopping list view separately. Planner checks
+four approved meals in application state. Plain chat records the participant's confirmation.
+Older automated web recordings still use manual scoring and legacy CLI runs preserve their
+shopping list requirement. Correction outcomes expose application changes for review under the
+study rubric.
 
 For the live developer check, run `scripts/check_live_ui.py --url http://127.0.0.1:8765` against
 a server configured to write its recordings to a validation folder.

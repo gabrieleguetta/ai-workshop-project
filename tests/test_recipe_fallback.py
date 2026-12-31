@@ -2,10 +2,12 @@ import json
 
 from conftest import propose, ready
 
+from checks import nutrition_ready, prices_ready
 from food_tools import FoodTools, to_recipe
 from models import Meal, RecipeResult, Target
 from providers import ProviderError, Response
 from recipe_fallback import ESTIMATE_ACTION, MODEL_ESTIMATE_TIMEOUT, estimate_missing_recipe_data
+from tools import DisconnectedTools
 
 
 def retrieved_recipe():
@@ -52,6 +54,8 @@ class Estimator:
                             "ingredient_grams": {"0": 999, "1": 28, "2": 4, "3": 12},
                             "active_minutes": 20,
                             "total_minutes": 45,
+                            "total_kcal": 820,
+                            "price_ils": 26,
                         }
                         for slot in request
                     }
@@ -102,6 +106,45 @@ def test_missing_recipe_does_not_trigger_model_recipe_invention():
     assert provider.requests == [] and meal.model_estimate is None
 
 
+def test_llm_guesses_missing_kcal_and_ils_cost_without_turning_them_into_evidence():
+    provider = Estimator()
+    meal = Meal(
+        slot_id="d1-dinner",
+        name="French Onion Chicken",
+        recipe=retrieved_recipe(),
+        recipe_status="ok",
+    )
+    estimate_missing_recipe_data(provider, DisconnectedTools(), [meal])
+
+    request = provider.requests[0]["d1-dinner"]
+    assert request["missing_kcal"] and request["missing_price"]
+    assert meal.model_estimate.total_kcal == 820
+    assert meal.model_estimate.price.amount == 26
+    assert meal.model_estimate.price.currency == "ILS"
+    assert meal.model_estimate.price.estimated
+    assert meal.nutrition.status == "not_connected"
+    assert meal.prices.status == "not_connected"
+    assert not nutrition_ready(meal) and not prices_ready(meal)
+
+
+def test_llm_estimates_are_batched_without_skipping_later_meals():
+    provider = Estimator()
+    meals = [
+        Meal(
+            slot_id=f"meal-{index}",
+            name="French Onion Chicken",
+            recipe=retrieved_recipe(),
+            recipe_status="ok",
+        )
+        for index in range(9)
+    ]
+    estimate_missing_recipe_data(provider, DisconnectedTools(), meals)
+
+    assert [len(request) for request in provider.requests] == [8, 1]
+    assert all(meal.model_estimate.total_kcal == 820 for meal in meals)
+    assert all(meal.model_estimate.price.amount == 26 for meal in meals)
+
+
 def test_estimates_only_missing_times_and_keeps_valid_meals_in_partial_response():
     class PartialEstimator(Estimator):
         def complete(self, messages, *, timeout=None):
@@ -130,3 +173,26 @@ def test_estimates_only_missing_times_and_keeps_valid_meals_in_partial_response(
     estimate_missing_recipe_data(provider, tools, [lunch])
     assert lunch.model_estimate.active_minutes is None
     assert lunch.model_estimate.total_kcal > 0
+
+
+def test_retry_only_missing_calories_price_and_time_without_overwriting_valid_fields():
+    class MissingFields(Estimator):
+        def complete(self, messages, *, timeout=None):
+            reply = super().complete(messages, timeout=timeout)
+            if len(self.requests) == 1:
+                data = json.loads(reply.arguments_json)
+                for meal in data["meals"].values():
+                    del meal["price_ils"], meal["total_minutes"]
+                    meal["total_kcal"] = 501
+                reply.arguments_json = json.dumps(data)
+            return reply
+
+    provider = MissingFields()
+    meal = Meal(slot_id="d1-lunch", name="Lunch", recipe=retrieved_recipe(), recipe_status="ok")
+    estimate_missing_recipe_data(provider, DisconnectedTools(), [meal])
+    assert len(provider.requests) == 2
+    retry = provider.requests[-1]["d1-lunch"]
+    assert not retry["missing_kcal"] and retry["missing_price"]
+    assert retry["missing_times"] == ["total_minutes"]
+    assert meal.model_estimate.total_minutes == 45 and meal.model_estimate.total_kcal == 501
+    assert meal.model_estimate.price.amount == 26
