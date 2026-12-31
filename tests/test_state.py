@@ -197,6 +197,26 @@ def test_general_change_never_rewrites_earlier_meals_and_refusal_is_respected():
     assert manager.state.meals["d1-dinner"].name == "Soup"
 
 
+def test_confirm_suggested_side_during_scoped_review_without_retyping():
+    manager = ready(1, ("lunch", "dinner"))
+    propose(manager)
+    decision(manager)
+    change_preference(manager, {"kind": "meal", "id": "d1-dinner"})
+    before = manager.state.meals["d1-lunch"].model_copy(deep=True)
+    manager.apply(
+        "suggest_edit",
+        {
+            **evidence(manager, "אפשר הודו הפעם"),
+            "suggestion": {"slot_id": "d1-dinner", "name": "קציצות הודו", "sides": ["פירה"]},
+        },
+    )
+    assert "פירה" in manager.approval_message()
+    decision(manager, "approve", "כן")
+    assert manager.state.meals["d1-dinner"].name == "קציצות הודו"
+    assert manager.state.meals["d1-dinner"].sides[0].name == "פירה"
+    assert manager.state.meals["d1-lunch"] == before
+
+
 def test_revisit_is_not_delegation_and_exact_scope_is_listed():
     manager = ready(1, ("lunch", "dinner"))
     propose(manager)

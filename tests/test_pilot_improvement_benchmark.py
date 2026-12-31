@@ -139,14 +139,29 @@ def test_named_correction_preserves_other_meal_and_logs_result(supplied, tmp_pat
         turn = evidence(manager, "Replace dinner with Salad")
         manager.apply("edit", {**turn, "choices": {"d1-dinner": "Salad"}})
         reply, _ = propose(manager, {"d1-dinner": "Salad"})
+        assert manager.state.pending.kind == "recipe_options"
+        assert manager.state.meals["d1-dinner"].name == "Salad"
+        assert "1. Closest soup" in reply
+        selection = evidence(manager, "Choose option 1 for dinner")
+        pending = manager.state.pending
+        reply, _ = manager.apply(
+            "decision",
+            {
+                **selection,
+                "target": pending.id,
+                "revision": pending.revision,
+                "decision": "choose",
+                "option_choices": {"d1-dinner": 1},
+            },
+        )
     finally:
         log.close()
-    assert "Soup → Salad" in reply
-    assert manager.state.meals["d1-dinner"].recipe is None
+    assert "Closest soup" in reply
+    assert manager.state.meals["d1-dinner"].recipe.name == "Closest soup"
     assert manager.state.meals["d1-lunch"] == original
     events = [json.loads(line) for line in log.path.read_text(encoding="utf-8").splitlines()]
     outcomes = [event["data"] for event in events if event["event"] == "correction_outcome"]
-    assert len(outcomes) == 1
+    assert [event["status"] for event in outcomes] == ["options", "draft"]
     assert outcomes[0]["turn_id"] == turn["turn_id"] and outcomes[0]["after"] == "Salad"
 
 

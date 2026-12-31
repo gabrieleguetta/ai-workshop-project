@@ -6,6 +6,9 @@ recipe substitution left five distinct dishes across 28 slots. The human and mod
 on one of three correction cases. None of the four sessions had recorded whole-menu acceptance.
 One participant wrote in Hebrew. These observations motivated the scenarios below.
 
+The live comparison covers four browser sessions and a focused Luna follow-up.
+[Live results](LIVE_AGENT_BENCHMARK_RESULTS.md) · [Tester prompt](NUTRITION_PLANNER_TEST_AGENT_PROMPT.md)
+
 ## Results
 
 We ran the same nine scenario cases on the latest shared pilot code (`537afa2`), the initial
@@ -27,9 +30,22 @@ They exercise the real agent, state transitions, recipe selection, checks and lo
 The wider regression suite also checks that a changed priority is saved and sent to recipe
 search, that a numeric variety limit is reported, that the ±10% endpoints are inclusive, and
 that incompatible budget units and incomplete recipe evidence remain unverified.
-The full suite passed **226 tests**. Ruff lint, formatting for the changed Python files,
-mypy and JavaScript syntax checks passed. The shared questionnaire analysis script has a
-pre-existing formatting difference.
+The full suite passed **226 tests** at the original benchmark checkpoint. Ruff lint, formatting
+for the changed Python files, mypy and JavaScript syntax checks passed at that checkpoint.
+
+## Local follow-on regression checks
+
+After the focused Luna run, we added explicit coverage for the three remaining recipe gaps:
+
+| Failure case | Expected behavior | Automated evidence |
+| --- | --- | --- |
+| User names a main dish that has no exact catalog recipe on the initial proposal | Keep the requested name provisional and offer only actual catalog alternatives; accept a chosen result only after the user selects it | `test_initial_user_named_dish_offers_catalog_alternatives` |
+| A requested side is absent or mismatched | Search the side separately; offer real alternatives and include a chosen side in recipe and shopping data, or leave it empty after rejection | `test_missing_side_offers_real_alternative_and_can_be_left_empty` |
+| A retrieved recipe has no complete calorie or price data | Ask the LLM for best-effort totals in kcal and ILS, label them as AI estimates, and keep checks unverified; batch plans so later meals are not skipped | `test_llm_guesses_missing_kcal_and_ils_cost_without_turning_them_into_evidence` and `test_llm_estimates_are_batched_without_skipping_later_meals` |
+
+The latest local suite passed **240 tests**. Ruff, mypy, JavaScript syntax and `git diff
+--check` passed. These are stubbed-tool regression tests. The local live run could not start:
+the planner reported that Codex is not signed in. No Luna session was recorded for these changes.
 
 ## Run the benchmark
 
@@ -54,6 +70,11 @@ correction, distinct dishes after recipe lookup, and elapsed time to explicit ac
 Check the user's top priority against their feedback and review unknown targets separately.
 Use the new correction events and acceptance timestamps to cross-check the transcript.
 
-The two-turn result is for a complete fictional request and a scripted model. Live model
-behavior, participant effort and timing still need fresh sessions. Ingredient coverage and
-currency conversion remain limited by the existing data sources.
+The two-turn result above uses scripted actions. The live reports also measure what the planner did when a user combined approval and a correction in one reply.
+
+
+## Hebrew workflow follow-on (31 December 2026)
+
+A six-turn live local Planner session covered a five-lunch request in Hebrew, approval, a Tuesday meal replacement, and a combined full-recipe and shopping-list request. The changed meal resolved to a recipe, the rest of the plan remained available, and the final Hebrew response included ingredient quantities, instructions, calories, ILS costs and prep times. The session report records the evidence and limits: [Hebrew workflow live session](live-runs/hebrew-workflow-2026-12-31.md).
+
+The updated local suite passed **304 tests**. The seven Hebrew workflow regressions and a headless browser smoke check passed. Luna could not repeat the live task because its account hit the usage limit, so the result is one live observation; a repeated live-agent result and exhaustive functionality parity remain unmeasured. Numeric values were checked for presence and labeling, not independently validated for accuracy.

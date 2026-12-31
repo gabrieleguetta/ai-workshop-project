@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from agent import Agent
 from checks import daily_checks, nutrition_ready, prices_ready
 from demo import DEMO_STEPS
+from hebrew import label, localize
 from providers import PILOT_CODEX_MODEL, Provider, ProviderError, select_provider
 from rendering import outputs, scope_text, shopping_list, summary, target_text
 from session_logging import (
@@ -53,17 +54,52 @@ def planner_view(agent: Agent) -> dict:
         p = meal.prices.total if prices_ready(meal) else None
         recipe = meal.recipe
         timing = recipe is not None and recipe.timing_servings == slot.diners
+        displayed_recipe = recipe.model_dump() if recipe else None
+        if displayed_recipe and recipe:
+            displayed_recipe["name"] = label(s, recipe.name)
+            if s.language == "he":
+                displayed_recipe["source"]["name"] = localize(s, recipe.source.name)
+                if recipe.id.startswith("local:"):
+                    displayed_recipe["source"]["reference"] = None
+            for item in displayed_recipe["ingredients"]:
+                item["name"] = label(s, item["name"])
+            steps = [label(s, step) for step in recipe.instructions]
+            for side in meal.sides:
+                if side.recipe:
+                    steps.extend(
+                        f"{label(s, side.recipe.name)} — {label(s, step)}"
+                        for step in side.recipe.instructions
+                    )
+            displayed_recipe["instructions"] = steps
         meals.append(
             {
                 "id": slot.id,
-                "day": slot.day,
-                "label": slot.label,
+                "day": label(s, slot.day),
+                "label": label(s, slot.label),
                 "diners": slot.diners,
-                "name": meal.name,
-                "description": meal.description,
+                "name": label(s, meal.name),
+                "description": label(s, meal.description),
+                "recipe_options": [
+                    {**option.model_dump(), "name": label(s, option.name)}
+                    for option in meal.recipe_options
+                ],
+                "sides": [
+                    {
+                        "id": side.id,
+                        "name": label(s, side.name),
+                        "available": side.recipe is not None,
+                        "has_options": bool(side.recipe_options),
+                        "recipe_options": [
+                            {**option.model_dump(), "name": label(s, option.name)}
+                            for option in side.recipe_options
+                        ],
+                    }
+                    for side in meal.sides
+                ],
                 "version": meal.version,
                 "approved": meal.approved,
-                "recipe": recipe.model_dump() if recipe else None,
+                "approval_message": agent.manager.approval_message(slot.id),
+                "recipe": displayed_recipe,
                 "calories": n.kcal if n else None,
                 "protein": n.protein_g if n else None,
                 "calories_per_person": n.kcal / slot.diners if n and n.kcal is not None else None,
@@ -72,8 +108,12 @@ def planner_view(agent: Agent) -> dict:
                 "price_basis": p.basis if p else None,
                 "active_minutes": recipe.active_minutes if recipe and timing else None,
                 "total_minutes": recipe.total_minutes if recipe and timing else None,
-                "checks": [c.model_dump() for c in meal.checks],
-                "missing": meal.nutrition.missing + meal.prices.missing,
+                "checks": [
+                    {**c.model_dump(), "detail": localize(s, c.detail)} for c in meal.checks
+                ],
+                "missing": [
+                    localize(s, gap) for gap in meal.nutrition.missing + meal.prices.missing
+                ],
                 "model_estimate": meal.model_estimate.model_dump() if meal.model_estimate else None,
             }
         )
@@ -82,6 +122,10 @@ def planner_view(agent: Agent) -> dict:
         "stage": s.stage,
         "revision": s.revision,
         "pending": s.pending.model_dump() if s.pending else None,
+        "approval_message": agent.manager.approval_message(),
+        "suggested_change": agent.manager.suggestion_text()
+        if s.pending and s.pending.suggestion
+        else None,
         "complete": agent.manager.complete(),
         "summary_approved": s.summary_approved == s.requirements_version,
         "summary": summary(s) if s.slots else "",
@@ -90,10 +134,14 @@ def planner_view(agent: Agent) -> dict:
         "preferences": [
             {"text": p.text, "scope": scope_text(s, p.scope)} for p in s.preferences if p.active
         ],
-        "slots": [slot.model_dump() for slot in s.slots],
+        "slots": [
+            {**slot.model_dump(), "day": label(s, slot.day), "label": label(s, slot.label)}
+            for slot in s.slots
+        ],
         "meals": meals,
         "daily_checks": {
-            day: [c.model_dump() for c in checks] for day, checks in daily_checks(s).items()
+            label(s, day): [{**c.model_dump(), "detail": localize(s, c.detail)} for c in checks]
+            for day, checks in daily_checks(s).items()
         },
         "shopping": asdict(shopping_list(s)),
         "changes": list(s.changes),
@@ -205,7 +253,27 @@ class BrowserSession:
             self.durations.append(round(duration, 2))
             if reply:
                 brief = reply
-                if self.agent and reply.startswith("Planning summary"):
+                if self.view and self.view["language"] == "he" and reply.startswith("סיכום התכנון"):
+                    brief = "זה סיכום הבקשה שלך. אפשר לאשר או לכתוב מה לשנות."
+                elif (
+                    self.view
+                    and "מתכונים\n" in reply
+                    and "רשימת קניות —" in reply
+                    and "התפריט הנוכחי —" in reply
+                ):
+                    brief = ("התפריט אושר. " if self.view["complete"] else "") + (
+                        "המתכונים ורשימת הקניות מופיעים למטה ובכרטיסיות המתאימות. "
+                        "אפשר לפתוח את התשובה המלאה לצפייה בכל הפרטים."
+                    )
+                elif self.view and "התפריט הנוכחי —" in reply and "חלופות" not in reply:
+                    brief = (
+                        "התפריט אושר. המתכונים ורשימת הקניות זמינים בתפריט."
+                        if self.view["complete"]
+                        else "הצעת הארוחות מוכנה. אפשר לאשר או לכתוב מה לשנות."
+                    )
+                    if len(self.view["changes"]) > previous_changes:
+                        brief += "\n" + "\n".join(self.view["changes"][previous_changes:])
+                elif self.agent and reply.startswith("Planning summary"):
                     brief = (
                         "Here’s what I understood. Review your preferences, then confirm "
                         "them or tell me what to change."
@@ -477,10 +545,11 @@ class PlannerHandler(BaseHTTPRequestHandler):
                     return
                 if session.agent:
                     text = (
-                        "TABLE — YOUR MEAL PLAN\nAll nutrition and costs are estimates. "
+                        "תכנון הארוחות שלך\nהערכים התזונתיים והעלויות משוערים. נתונים חסרים טרם אומתו.\n\n"
+                        if session.agent.manager.state.language == "he"
+                        else "TABLE — YOUR MEAL PLAN\nAll nutrition and costs are estimates. "
                         "Approval does not verify unavailable data.\n\n"
-                        + outputs(session.agent.manager.state)
-                    )
+                    ) + outputs(session.agent.manager.state)
                 else:
                     text = "\n\n".join(
                         f"{m['role'].capitalize()}:\n{m['text']}" for m in session.messages

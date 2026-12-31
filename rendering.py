@@ -5,16 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from checks import daily_checks, nutrition_ready, prices_ready
+from hebrew import hebrew_line, label, localize
 from models import Check, Scope, Session, Target
 
 
 def scope_text(session: Session, scope: Scope) -> str:
     if scope.kind == "global":
-        return "whole plan"
+        return localize(session, "whole plan")
     if scope.kind == "day":
         return scope.id or ""
     slot = next((s for s in session.slots if s.id == scope.id), None)
-    return f"{slot.day} / {slot.label}" if slot else scope.id or ""
+    return f"{label(session, slot.day)} / {label(session, slot.label)}" if slot else scope.id or ""
 
 
 def target_text(session: Session, target: Target) -> str:
@@ -34,11 +35,11 @@ def target_text(session: Session, target: Target) -> str:
         description += "; " + "planned portion needs agreement"
     if not target.hard:
         description += "; " + "preference"
-    return description
+    return localize(session, description)
 
 
 def check_text(session: Session, check: Check) -> str:
-    return f"{check.name}: {check.outcome.replace('_', ' ')} — {check.detail}"
+    return localize(session, f"{check.name}: {check.outcome.replace('_', ' ')} — {check.detail}")
 
 
 @dataclass
@@ -60,29 +61,45 @@ def shopping_list(session: Session) -> ShoppingList:
     }
     for slot in session.slots:
         meal = session.meals.get(slot.id)
-        if meal is None or meal.recipe is None:
+        if meal is None:
             result.complete = False
             result.missing.append(slot.id)
             continue
-        if not meal.recipe.ingredients_complete or meal.recipe_status != "ok":
+        if meal.recipe is None:
             result.complete = False
             result.missing.append(slot.id)
-        for index, ingredient in enumerate(meal.recipe.ingredients):
-            if ingredient.quantity is None:
+            recipes = [side.recipe for side in meal.sides if side.recipe is not None]
+        else:
+            recipes = [meal.recipe]
+            if not meal.recipe.ingredients_complete or meal.recipe_status != "ok":
                 result.complete = False
-                result.missing.append(ingredient.name)
-                continue
-            unit, factor = units.get(ingredient.unit.casefold(), (ingredient.unit, 1))
-            # Unknown identities and unknown raw/cooked bases must not be merged across meals.
-            identity = ingredient.ingredient_id
-            if not identity or ingredient.basis == "unknown":
-                identity = f"{slot.id}:{index}"
-            key = (identity, unit, ingredient.basis)
-            old = quantities.get(key, (ingredient.name, 0))
-            quantities[key] = (old[0], old[1] + ingredient.quantity * factor)
+                result.missing.append(slot.id)
+        for side in meal.sides:
+            if side.recipe_options:
+                result.complete = False
+                result.missing.append(f"{slot.id}:{label(session, side.name)} alternatives pending")
+        for recipe in recipes:
+            if not recipe.ingredients_complete:
+                result.complete = False
+                result.missing.append(recipe.name)
+            for index, ingredient in enumerate(recipe.ingredients):
+                if ingredient.quantity is None:
+                    result.complete = False
+                    result.missing.append(ingredient.name)
+                    continue
+                unit, factor = units.get(ingredient.unit.casefold(), (ingredient.unit, 1))
+                # Unknown identities and unknown raw/cooked bases must not be merged across meals.
+                identity = ingredient.ingredient_id
+                if not identity or ingredient.basis == "unknown":
+                    identity = f"{slot.id}:{recipe.id}:{index}"
+                key = (identity, unit, ingredient.basis)
+                old = quantities.get(key, (ingredient.name, 0))
+                quantities[key] = (old[0], old[1] + ingredient.quantity * factor)
     result.items = [
-        (name, amount, unit, basis) for (_, unit, basis), (name, amount) in quantities.items()
+        (label(session, name), amount, unit, basis)
+        for (_, unit, basis), (name, amount) in quantities.items()
     ]
+    result.missing = [label(session, v) for v in result.missing]
     return result
 
 
@@ -104,7 +121,7 @@ def summary(session: Session) -> str:
     title = "סיכום התכנון" if he else "Planning summary"
     lines = [f"{title} v{session.requirements_version}"]
     lines += [
-        f"- {s.day} / {s.label}: {s.diners} "
+        f"- {label(session, s.day)} / {label(session, s.label)}: {s.diners} "
         + ("סועדים" if he else "diners")
         + (f"; {s.circumstances}" if s.circumstances else "")
         for s in session.slots
@@ -119,6 +136,8 @@ def summary(session: Session) -> str:
         "priorities",
     ):
         values = getattr(requirements, name)
+        if values and he:
+            values = [label(session, item) for item in values]
         if values is None:
             continue
         lines.append(
@@ -143,7 +162,7 @@ def summary(session: Session) -> str:
             lines.append(f"- {pref.text} ({scope_text(session, pref.scope)})")
     if he:
         lines.append("אפשר להוסיף העדפות, יעדי קלוריות, תקציב או זמן הכנה.")
-    return "\n".join(lines)
+    return "\n".join(hebrew_line(line) for line in lines) if he else "\n".join(lines)
 
 
 def menu(session: Session) -> str:
@@ -160,12 +179,57 @@ def menu(session: Session) -> str:
             else ("approved" if meal.approved else "draft")
         )
         lines.append(
-            f"- {slot.day} / {slot.label}: {meal.name} — {slot.diners} "
-            + ("מנות" if he else "servings")
-            + f" [{approved}; {slot.id} v{meal.version}]"
+            f"- {label(session, slot.day)} / {label(session, slot.label)}: {label(session, meal.name)} — {slot.diners} "
+            + (("מנה" if slot.diners == 1 else "מנות") if he else "servings")
+            + (f" [{approved}]" if he else f" [{approved}; {slot.id} v{meal.version}]")
         )
         if meal.description:
-            lines.append("  " + meal.description)
+            lines.append("  " + label(session, meal.description))
+        if meal.recipe_options:
+            heading = "חלופות למנה העיקרית" if he else "Main dish alternatives"
+            lines.append(f"  {heading}:")
+            for index, option in enumerate(meal.recipe_options, start=1):
+                completeness = (
+                    "רכיבים לא מלאים"
+                    if he and not option.ingredients_complete
+                    else "רכיבים מלאים"
+                    if he
+                    else "ingredient list incomplete"
+                    if not option.ingredients_complete
+                    else "ingredients listed"
+                )
+                lines.append(
+                    f"  {index}. {label(session, option.name)} ({option.source}; {completeness})"
+                )
+        for side in meal.sides:
+            if side.recipe is not None:
+                lines.append(
+                    f"  {('תוספת זמינה' if he else 'Side included')}: {label(session, side.recipe.name)}"
+                )
+            else:
+                lines.append(
+                    f"  {('תוספת לא נוספה; בחר חלופה או השאר אותה ריקה' if he else 'Side not added; choose an alternative or leave it empty') if side.recipe_options else ('תוספת לא זמינה, הושארה ריקה' if he else 'Side unavailable; left empty')}: {label(session, side.name)}"
+                )
+            if side.recipe_options:
+                heading = (
+                    f"חלופות לתוספת {label(session, side.name)}"
+                    if he
+                    else f"Alternatives for side {label(session, side.name)} ({side.id})"
+                )
+                lines.append(f"  {heading}:")
+                for index, option in enumerate(side.recipe_options, start=1):
+                    completeness = (
+                        "רכיבים לא מלאים"
+                        if he and not option.ingredients_complete
+                        else "רכיבים מלאים"
+                        if he
+                        else "ingredient list incomplete"
+                        if not option.ingredients_complete
+                        else "ingredients listed"
+                    )
+                    lines.append(
+                        f"  {index}. {label(session, option.name)} ({option.source}; {completeness})"
+                    )
         if meal.recipe:
             recipe = meal.recipe
             estimate = meal.model_estimate
@@ -178,7 +242,10 @@ def menu(session: Session) -> str:
                 if source_time is not None:
                     times.append(f"{source_time:g} min {kind}")
                 elif estimated_time is not None:
-                    times.append(f"~{estimated_time:g} min {kind} (AI estimate)")
+                    timing_label = (
+                        "estimate" if estimate and estimate.from_local_table else "AI estimate"
+                    )
+                    times.append(f"~{estimated_time:g} min {kind} ({timing_label})")
             lines.append(
                 "  " + ("; ".join(times) or ("זמן הכנה לא ידוע" if he else "Time unavailable"))
             )
@@ -212,13 +279,14 @@ def menu(session: Session) -> str:
                 + (" (estimate)" if nutrition.estimated else "")
             )
         elif meal.model_estimate and meal.model_estimate.total_kcal is not None:
-            lines.append(f"  ~{meal.model_estimate.total_kcal:g} kcal / all servings (AI estimate)")
+            origin = "estimate" if meal.model_estimate.from_local_table else "AI estimate"
+            lines.append(f"  ~{meal.model_estimate.total_kcal:g} kcal / all servings ({origin})")
         else:
             lines.append("  " + ("מידע תזונתי חסר" if he else "Nutrition unavailable/incomplete"))
         if prices_ready(meal) and price and price.amount is not None:
             lines.append(
                 f"  {price.amount:g} {price.currency} ({price.basis}; "
-                f"{price.source.name}; {price.source.observed_at or 'date unknown'})"
+                f"{localize(session, price.source.name)}; {price.source.observed_at or 'date unknown'})"
                 + (" estimate" if price.estimated else "")
             )
         elif (
@@ -243,18 +311,20 @@ def menu(session: Session) -> str:
             )
     for day, checks in daily_checks(session).items():
         for check in checks:
-            lines.append(f"  {day}: " + check_text(session, check))
-    return "\n".join(lines)
+            lines.append(f"  {label(session, day)}: " + check_text(session, check))
+    return "\n".join(hebrew_line(line) for line in lines) if he else "\n".join(lines)
 
 
-def outputs(session: Session) -> str:
+def recipes_text(session: Session) -> str:
     he = session.language == "he"
-    lines = [menu(session), "", "מתכונים" if he else "Recipes"]
+    lines = ["מתכונים" if he else "Recipes"]
     for slot in session.slots:
         meal = session.meals.get(slot.id)
         if meal is None:
             continue
-        lines.append(f"{slot.day} / {slot.label}: {meal.name}")
+        lines.append(
+            f"{label(session, slot.day)} / {label(session, slot.label)}: {label(session, meal.name)}"
+        )
         if meal.recipe is None:
             lines.append(
                 "פרטי המתכון אינם זמינים." if he else "Recipe details pending integration."
@@ -272,12 +342,46 @@ def outputs(session: Session) -> str:
             else:
                 amount = ingredient.quantity if ingredient.quantity is not None else "?"
                 quantity = f"{amount} {ingredient.unit} ({ingredient.basis})"
-            lines.append(f"  - {ingredient.name}: {quantity}")
-        lines += [f"  {n}. {step}" for n, step in enumerate(recipe.instructions, 1)]
+            lines.append(f"  - {label(session, ingredient.name)}: {localize(session, quantity)}")
+        lines += [f"  {n}. {label(session, step)}" for n, step in enumerate(recipe.instructions, 1)]
+        for side in meal.sides:
+            if side.recipe is None:
+                continue
+            lines.append(f"  {('תוספת' if he else 'Side')}: {label(session, side.recipe.name)}")
+            lines += [
+                f"  {n}. {label(session, step)}"
+                for n, step in enumerate(side.recipe.instructions, 1)
+            ]
+            if he and side.recipe.id.startswith("local:"):
+                lines.append("  מקור: מטבח המתכנן. הזמנים משוערים.")
+            else:
+                lines.append(
+                    f"  {side.recipe.source.name}: {side.recipe.source.reference or side.recipe.id}"
+                )
         if not recipe.instructions or not recipe.ingredients_complete:
             lines.append("פרטי המתכון חלקיים" if he else "Recipe details incomplete")
-        lines.append(f"  {recipe.source.name}: {recipe.source.reference or recipe.id}")
-    return "\n".join(lines) + "\n\n" + shopping_text(shopping_list(session), hebrew=he)
+        if recipe.id.startswith("local:"):
+            lines.append(
+                "  "
+                + (
+                    "מקור: מטבח המתכנן. הזמנים משוערים."
+                    if he
+                    else "Planner kitchen. Estimated times."
+                )
+            )
+        else:
+            lines.append(f"  {recipe.source.name}: {recipe.source.reference or recipe.id}")
+    return "\n".join(lines)
+
+
+def outputs(session: Session) -> str:
+    return "\n\n".join(
+        [
+            menu(session),
+            recipes_text(session),
+            shopping_text(shopping_list(session), hebrew=session.language == "he"),
+        ]
+    )
 
 
 def shopping_text(shopping: ShoppingList, *, hebrew: bool = False) -> str:
@@ -289,6 +393,8 @@ def shopping_text(shopping: ShoppingList, *, hebrew: bool = False) -> str:
     if hebrew:
         lines = ["רשימת קניות — " + ("מלאה" if shopping.complete else "חלקית. נתוני מתכון חסרים")]
     lines += [
-        f"- {name}: {amount:g} {unit} ({basis})" for name, amount, unit, basis in shopping.items
+        f"- {name}: {amount:g} "
+        + (hebrew_line(f"{unit} ({basis})") if hebrew else f"{unit} ({basis})")
+        for name, amount, unit, basis in shopping.items
     ]
     return "\n".join(lines)

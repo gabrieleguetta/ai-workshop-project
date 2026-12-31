@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal, Optional
 
+from hebrew import GLOSSARY
 from models import Check, Meal, Scope, Session, Slot, Target
 
 
@@ -160,7 +161,12 @@ def check_meal(session: Session, meal: Meal, slot: Slot) -> list[Check]:
         ("dislikes", dislikes, bool(recipe and recipe.ingredients_complete), False),
         ("allergens", allergies, bool(recipe and recipe.allergens_complete), True),
     ):
-        found = [term for term in terms if any(term.casefold() in n for n in names)]
+        # Evidence stays in catalog language. Match equivalent Hebrew exclusion terms too.
+        found = [
+            term
+            for term in terms
+            if any(term.casefold() in n or term in GLOSSARY.get(n, "") for n in names)
+        ]
         outcome: Literal["passes", "fails", "cannot_verify"] = (
             "fails" if found else ("passes" if not terms or complete else "cannot_verify")
         )

@@ -173,6 +173,94 @@ def test_missing_values_stay_null_and_are_separate_from_user_approval():
         assert view["meals"][0][key] is None
 
 
+def test_planner_view_exposes_retrieved_recipe_options():
+    from models import MealSide, RecipeOption
+
+    agent = Agent(Model(), SuppliedTools())
+    agent.manager = ready(1, tools=agent.manager.tools)
+    propose(agent.manager)
+    meal = agent.manager.state.meals["d1-dinner"]
+    meal.recipe_options = [
+        RecipeOption(
+            id="fixture:bean-soup",
+            name="Bean soup",
+            source="fixture",
+            ingredients_complete=True,
+            allergens_complete=True,
+        )
+    ]
+    meal.sides = [
+        MealSide(
+            id="side-1",
+            name="whole wheat bread",
+            recipe_options=[
+                RecipeOption(
+                    id="fixture:pita",
+                    name="Pita Bread",
+                    source="fixture",
+                    ingredients_complete=True,
+                    allergens_complete=True,
+                    component_id="side-1",
+                )
+            ],
+        )
+    ]
+    view = planner_view(agent)
+    assert view["meals"][0]["recipe_options"] == [
+        {
+            "id": "fixture:bean-soup",
+            "name": "Bean soup",
+            "source": "fixture",
+            "ingredients_complete": True,
+            "allergens_complete": True,
+            "component_id": "main",
+        }
+    ]
+    assert view["meals"][0]["sides"] == [
+        {
+            "id": "side-1",
+            "name": "whole wheat bread",
+            "available": False,
+            "has_options": True,
+            "recipe_options": [
+                {
+                    "id": "fixture:pita",
+                    "name": "Pita Bread",
+                    "source": "fixture",
+                    "ingredients_complete": True,
+                    "allergens_complete": True,
+                    "component_id": "side-1",
+                }
+            ],
+        }
+    ]
+
+
+def test_hebrew_meal_button_sends_one_recorded_approval_for_only_the_displayed_slot():
+    with running() as (server, client, model):
+        client.get("/api/state").raise_for_status()
+        session = next(iter(server.sessions.values()))
+        agent = session.agent
+        agent.manager = ready(1, ("lunch", "dinner"), tools=agent.manager.tools)
+        agent.manager.recorder = session.recorder
+        agent.manager.add_turn("הצג לי ארוחות")
+        propose(agent.manager, {"d1-lunch": "מרק", "d1-dinner": "סלט"})
+        session.view = planner_view(agent)
+        plan = client.get("/api/state").json()["plan"]
+        approval = plan["meals"][0]["approval_message"]
+        assert "מרק" in approval and "סלט" not in approval
+        post(client, approval, expected_pending=plan["pending"]).raise_for_status()
+        state = settled(client)
+        assert state["messages"][-2]["text"] == approval
+        assert [meal["approved"] for meal in state["plan"]["meals"]] == [True, False]
+        assert state["plan"]["pending"]["meals"] == {"d1-dinner": 1}
+        assert post(client, approval, "old", expected_pending=plan["pending"]).status_code == 409
+        remaining = state["plan"]
+        post(client, remaining["approval_message"], "next", expected_pending=remaining["pending"])
+        assert settled(client)["plan"]["complete"]
+        assert model.calls == 0
+
+
 def test_stale_approval_payload_cannot_apply_to_a_new_pending_decision():
     with running() as (_, client, model):
         client.get("/api/state")
