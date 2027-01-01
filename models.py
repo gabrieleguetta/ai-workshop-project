@@ -166,11 +166,13 @@ class Requirements(Model):
     exclusions: list[str] = Field(default_factory=list)
     cuisines: Optional[list[str]] = None
     favorites: Optional[list[str]] = None
+    priorities: Optional[list[str]] = None
     time_answered: bool = False
     calories_answered: bool = False
     budget_answered: bool = False
     variety_answered: bool = False
     repeat_dishes: Optional[bool] = None
+    max_occurrences_per_dish: Optional[int] = Field(default=None, ge=1)
     leftovers: Optional[bool] = None
     batch_cooking: Optional[bool] = None
     targets: list[Target] = Field(default_factory=list)
@@ -183,15 +185,7 @@ class Requirements(Model):
         return self
 
     def missing(self) -> list[str]:
-        return [
-            key
-            for key in ("allergies", "dietary", "dislikes", "cuisines", "favorites")
-            if getattr(self, key) is None
-        ] + [
-            key
-            for key in ("time", "calories", "budget", "variety")
-            if not getattr(self, key + "_answered")
-        ]
+        return [key for key in ("allergies", "dietary", "dislikes") if getattr(self, key) is None]
 
 
 class Check(Model):
@@ -201,11 +195,40 @@ class Check(Model):
     hard: bool = True
 
 
+class ModelEstimate(Model):
+    """Display-only alternatives for missing values on a retrieved recipe."""
+
+    from_local_table: bool = False
+    ingredient_grams: dict[str, float] = Field(default_factory=dict)
+    total_kcal: Optional[float] = None
+    price: Optional[Price] = None
+    active_minutes: Optional[float] = None
+    total_minutes: Optional[float] = None
+
+
+class RecipeOption(Model):
+    id: str
+    name: str
+    source: str
+    ingredients_complete: bool
+    allergens_complete: bool
+    component_id: str = "main"
+
+
+class MealSide(Model):
+    id: str
+    name: str
+    recipe: Optional[Recipe] = None
+    recipe_status: Status = "not_found"
+    recipe_options: list[RecipeOption] = Field(default_factory=list)
+
+
 class Meal(Model):
     slot_id: str
     name: str
     description: str = ""
     tags: list[str] = Field(default_factory=list)
+    sides: list[MealSide] = Field(default_factory=list)
     version: int = 1
     source_recipe: Optional[Recipe] = None
     recipe: Optional[Recipe] = None
@@ -214,6 +237,8 @@ class Meal(Model):
         default_factory=lambda: NutritionResult(status="not_connected")
     )
     prices: PriceResult = Field(default_factory=lambda: PriceResult(status="not_connected"))
+    model_estimate: Optional[ModelEstimate] = None
+    recipe_options: list[RecipeOption] = Field(default_factory=list)
     checks: list[Check] = Field(default_factory=list)
     approved_version: Optional[int] = None
 
@@ -227,9 +252,17 @@ class Turn(Model):
     text: str
 
 
+class MealSuggestion(Model):
+    slot_id: str
+    name: str = Field(min_length=1)
+    sides: list[str] = Field(default_factory=list)
+
+
 class Pending(Model):
     id: str
-    kind: Literal["summary", "menu", "revisit", "replacement"]
+    kind: Literal["summary", "menu", "revisit", "replacement", "recipe_options", "meal_change"]
+    suggestion: Optional[MealSuggestion] = None
+    previous_review: Optional[Literal["revisit", "replacement"]] = None
     revision: int
     created_turn: int
     meals: dict[str, int] = Field(default_factory=dict)
@@ -253,6 +286,9 @@ class Replacement(Model):
 
 
 class Session(Model):
+    search_names: dict[str, str] = Field(default_factory=dict)
+    hebrew_labels: dict[str, str] = Field(default_factory=dict)
+    language: Literal["en", "he"] = "en"
     stage: str = "collect"
     slots: list[Slot] = Field(default_factory=list)
     requirements: Requirements = Field(default_factory=Requirements)

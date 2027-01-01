@@ -44,7 +44,7 @@ def build_tools() -> MealTools:
     """Gabriele's TheMealDB + local-table implementation (food_tools.py)."""
     from food_tools import FoodTools  # local import: food_tools imports this module
 
-    return FoodTools()
+    return FoodTools(use_local=True)
 
 
 def scale_recipe(recipe: Recipe, servings: int) -> Recipe:
